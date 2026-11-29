@@ -69,3 +69,25 @@ def test_connection_resets_exhaust_retries_without_a_traceback(
 
     assert example.submit("http://kebivo.test", "token", {}, "key-1", attempts=2) == 1
     assert json.loads(capsys.readouterr().out)["http_status"] is None
+
+
+def test_default_attempts_wait_long_enough_for_a_container_restart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    example = _example()
+    sleeps: list[float] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> _Accepted:
+        raise ConnectionResetError(104, "Connection reset by peer")
+
+    monkeypatch.setattr(example.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(example.time, "sleep", sleeps.append)
+    monkeypatch.setattr("sys.argv", ["rest_python.py"])
+    monkeypatch.setenv("KEBIVO_TOKEN", "token")
+
+    with pytest.raises(SystemExit) as exit_info:
+        example.main()
+
+    assert exit_info.value.code == 1
+    assert sleeps == [1, 2, 4, 8, 16]
+    assert json.loads(capsys.readouterr().out)["http_status"] is None
