@@ -212,7 +212,7 @@ The [standalone TypeScript SDK](../sdk/typescript/README.md) provides the same c
 
 ## Examples
 
-Each example sends one knowledge gap, reuses one idempotency key across retries, retries `429`, `5xx` and network errors with backoff (six attempts over about 30 seconds, enough for a container restart), and stops on other `4xx` answers. They read `KEBIVO_URL` (default `http://127.0.0.1:8000`) and `KEBIVO_TOKEN`. The acceptance suite (`make e2e`) runs every file in [`examples/`](../examples/) against a built container, and the project page in the admin UI shows the same snippets with your project's endpoint.
+Each example sends one knowledge gap, reuses one idempotency key across retries, retries `429`, `5xx` and network errors with backoff (six attempts over about 30 seconds, enough for a container restart), and stops on other `4xx` answers. They read `KEBIVO_URL` (default `http://127.0.0.1:8000`) and `KEBIVO_TOKEN`. The acceptance suite (`make e2e`) runs every file in [`examples/`](../examples/) against a built container, and the project page in the admin UI shows shorter versions, without retries, filled in with your project's endpoint.
 
 ### cURL
 

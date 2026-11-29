@@ -91,3 +91,18 @@ def test_default_attempts_wait_long_enough_for_a_container_restart(
     assert exit_info.value.code == 1
     assert sleeps == [1, 2, 4, 8, 16]
     assert json.loads(capsys.readouterr().out)["http_status"] is None
+
+
+def test_non_json_success_answer_fails_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    example = _example()
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> _Accepted:
+        return _Accepted(b"<html>proxy login</html>")
+
+    monkeypatch.setattr(example.urllib.request, "urlopen", urlopen)
+
+    assert example.submit("http://kebivo.test", "token", {}, "key-1", attempts=2) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"http_status": 202, "body": "<html>proxy login</html>"}
