@@ -15,7 +15,7 @@ type Feedback = {
 
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
-async function submit(baseUrl: string, token: string, body: Feedback, attempts = 4): Promise<number> {
+async function submit(baseUrl: string, token: string, body: Feedback, attempts = 6): Promise<number> {
   const key = process.env.IDEMPOTENCY_KEY ?? crypto.randomUUID();
   let delay = 1000;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {

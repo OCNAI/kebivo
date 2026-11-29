@@ -22,6 +22,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -124,7 +125,7 @@ def forward(outbound: Outbound, timeout: float) -> tuple[int, dict[str, str]]:
                 )
             return 429, {"Retry-After": retry_after} if retry_after.isdigit() else {}
         return (502 if error.code >= 500 else 424), {}
-    except (urllib.error.URLError, TimeoutError) as error:
+    except (OSError, http.client.HTTPException) as error:
         print(json.dumps({"target_error": str(error)}), file=sys.stderr)
         return 502, {}
     if outbound.accepted is not None and not outbound.accepted(answer):

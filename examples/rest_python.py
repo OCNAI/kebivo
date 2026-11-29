@@ -7,13 +7,15 @@ Usage:
 The script sends one Idempotency-Key for every attempt, so a retry after a
 timeout or a 5xx answer cannot create a second event. It retries 429 (after
 Retry-After), 5xx and network errors with exponential backoff, and stops at
-once on other 4xx answers. Exit codes: 0 accepted, 1 rejected or retries
-exhausted, 2 missing configuration.
+once on other 4xx answers. The default six attempts wait 1, 2, 4, 8 and 16
+seconds between tries, long enough for a Kebivo container restart. Exit codes:
+0 accepted, 1 rejected or retries exhausted, 2 missing configuration.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -54,7 +56,8 @@ def submit(url: str, token: str, body: dict[str, object], key: str, attempts: in
             retry_after = error.headers.get("Retry-After", "")
             if retry_after.isdigit():
                 wait = max(wait, float(retry_after))
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (OSError, http.client.HTTPException) as error:
+            # OSError covers URLError, timeouts and connection resets after connect.
             if attempt == attempts:
                 print(json.dumps({"http_status": None, "error": str(error)}))
                 return 1
@@ -72,7 +75,7 @@ def main() -> None:
     parser.add_argument(
         "--idempotency-key", help="Defaults to $IDEMPOTENCY_KEY, else a new random UUID"
     )
-    parser.add_argument("--attempts", type=int, default=4)
+    parser.add_argument("--attempts", type=int, default=6)
     args = parser.parse_args()
     url = os.environ.get("KEBIVO_URL", "http://127.0.0.1:8000")
     token = os.environ.get("KEBIVO_TOKEN")
