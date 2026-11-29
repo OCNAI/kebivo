@@ -14,6 +14,7 @@ exhausted, 2 missing configuration.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -54,7 +55,8 @@ def submit(url: str, token: str, body: dict[str, object], key: str, attempts: in
             retry_after = error.headers.get("Retry-After", "")
             if retry_after.isdigit():
                 wait = max(wait, float(retry_after))
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (OSError, http.client.HTTPException) as error:
+            # OSError covers URLError, timeouts and connection resets after connect.
             if attempt == attempts:
                 print(json.dumps({"http_status": None, "error": str(error)}))
                 return 1
