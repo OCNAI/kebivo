@@ -44,10 +44,16 @@ def submit(url: str, token: str, body: dict[str, object], key: str, attempts: in
         wait = delay
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
-                result = json.load(response)
+                status, raw = response.status, response.read()
                 replayed = response.headers.get("Idempotent-Replayed") == "true"
-                print(json.dumps({"http_status": response.status, "replayed": replayed, **result}))
-                return 0
+            try:
+                result = json.loads(raw)
+            except ValueError:
+                # A 2xx answer that is not JSON came from something other than Kebivo.
+                print(json.dumps({"http_status": status, "body": raw.decode(errors="replace")}))
+                return 1
+            print(json.dumps({"http_status": status, "replayed": replayed, **result}))
+            return 0
         except urllib.error.HTTPError as error:
             raw = error.read()
             if error.code not in RETRYABLE or attempt == attempts:
