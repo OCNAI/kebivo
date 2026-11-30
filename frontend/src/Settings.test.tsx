@@ -34,6 +34,16 @@ describe('P7 settings and integration',()=>{
     expect(host.textContent).toContain('Test event sent.');
     expect(host.querySelector<HTMLAnchorElement>('a[href^="/inbox/groups/g1"]')?.textContent).toBe('View group');
   });
+  it('shows the first-report status changing from waiting to received',async()=>{
+    host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    let count=0;
+    globalThis.fetch=vi.fn(async input=>String(input).endsWith('/first-report')?new Response(JSON.stringify(count++===0?{count:0,latest:null}:{count:1,latest:{received_at:new Date().toISOString(),token_name:'support-token',group_id:'g-real'}})):new Response('{}')) as typeof fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Waiting for your first report');
+    await act(async()=>{host.querySelector<HTMLButtonElement>('.first-report button')!.click();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Received 1 report, latest from token support-token');
+    expect(host.querySelector('a[href="/inbox/groups/g-real"]')).not.toBeNull();
+  });
   it('disables test events for archived projects and reports endpoint errors',async()=>{
     host=document.createElement('div');document.body.append(host);root=createRoot(host);
     const fetch=vi.fn(async()=>new Response(JSON.stringify({detail:'Project is archived.'}),{status:409}));globalThis.fetch=fetch as typeof globalThis.fetch;

@@ -3,15 +3,19 @@
 // `node` and execute every snippet against a running server.
 export type FeedbackKind = 'knowledge_gap' | 'knowledge_correction';
 
-export const SAMPLE_QUESTION = 'How do I reset my corporate VPN?';
-export const SAMPLE_IDEMPOTENCY_KEY = 'vpn-question-001';
+export const SAMPLE_QUESTION = 'Do you ship to Mexico?';
+export const SAMPLE_IDEMPOTENCY_KEY = 'shipping-question-001';
 export const TOKEN_PLACEHOLDER = '<PROJECT_TOKEN>';
 
 export function sampleBody(kind: FeedbackKind): Record<string, unknown> {
   return {
     event_type: kind,
     question: SAMPLE_QUESTION,
-    tags: ['it'],
+    tags: ['shipping'],
+    previous_answer: 'We currently ship to the United States and Canada.',
+    context: 'The customer is asking about international shipping availability.',
+    conversation_id: 'order-support-001',
+    metadata: { retrieval_top_score: 0.41 },
     ...(kind === 'knowledge_correction'
       ? { correction: 'Use the account recovery page.', source_reference: 'https://example.org/help' }
       : {}),

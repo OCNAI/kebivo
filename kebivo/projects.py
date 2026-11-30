@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,15 +20,18 @@ from kebivo.feedback.ingest import RateLimited, StorageBusy, ingest
 from kebivo.feedback.tags import normalize_tag_v1
 from kebivo.models import (
     AdminUser,
+    ApiToken,
     AuditEvent,
     Destination,
     EmbeddingBackfill,
+    FeedbackEvent,
     FeedbackGroupMember,
     LlmProviderConfig,
     Project,
     Tag,
     now_utc,
 )
+from kebivo.star_prompt import is_test_event
 from kebivo.tokens import GAP_SCOPE, ProjectTokenPrincipal
 
 SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$")
@@ -356,8 +359,8 @@ def install_project_routes(app: Any) -> None:
                 ProjectTokenPrincipal(project.id, None, frozenset({GAP_SCOPE})),
                 {
                     "event_type": "knowledge_gap",
-                    "question": "Kebivo test event: How do I reset my corporate VPN?",
-                    "tags": ["kebivo-test"],
+                    "question": "Kebivo test event: Do you ship to Mexico?",
+                    "tags": ["kebivo-test", "shipping"],
                     "agent_id": "kebivo-test",
                 },
                 None,
@@ -388,6 +391,34 @@ def install_project_routes(app: Any) -> None:
         if request.app.state.worker is not None:
             request.app.state.worker.wake()
         return {"event_id": result.event_id, "group_id": group_id}
+
+    @router.get("/{project_id}/first-report", dependencies=[Depends(_reject_bearer)])
+    def first_report(project_id: str, request: Request, auth: AdminAuth) -> dict[str, Any]:
+        del auth
+        db: Session = request.state.db
+        project = _get_project(db, project_id)
+        real_events = select(FeedbackEvent.id).where(
+            FeedbackEvent.project_id == project.id, ~is_test_event()
+        )
+        count = db.scalar(select(func.count()).select_from(real_events.subquery())) or 0
+        latest = db.execute(
+            select(FeedbackEvent.created_at, ApiToken.name, FeedbackGroupMember.group_id)
+            .where(FeedbackEvent.id.in_(real_events))
+            .outerjoin(ApiToken, ApiToken.id == FeedbackEvent.api_token_id)
+            .outerjoin(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
+            .order_by(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc())
+            .limit(1)
+        ).first()
+        return {
+            "count": count,
+            "latest": None
+            if latest is None
+            else {
+                "received_at": latest[0].isoformat(),
+                "token_name": latest[1],
+                "group_id": latest[2],
+            },
+        }
 
     @router.post("", status_code=201)
     def create_project(body: ProjectCreate, request: Request, auth: AdminAuth) -> dict[str, Any]:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mcpConfig, restSnippets, TOKEN_PLACEHOLDER } from './integrationSnippets';
+import { mcpConfig, restSnippets, sampleBody, TOKEN_PLACEHOLDER } from './integrationSnippets';
 
 describe('integration snippets', () => {
   it('reads the token from the environment in every REST snippet', () => {
@@ -13,5 +13,10 @@ describe('integration snippets', () => {
   it('uses the placeholder, never a token, in the MCP configuration', () => {
     const config = JSON.parse(mcpConfig('http://127.0.0.1:8000'));
     expect(config.mcpServers.kebivo.headers.Authorization).toBe(`Bearer ${TOKEN_PLACEHOLDER}`);
+  });
+
+  it('includes optional fix context and the shipping example in REST snippets', () => {
+    const body = sampleBody('knowledge_gap');
+    expect(body).toMatchObject({ question: 'Do you ship to Mexico?', tags: ['shipping'], previous_answer: expect.any(String), context: expect.any(String), conversation_id: expect.any(String), metadata: { retrieval_top_score: 0.41 } });
   });
 });
