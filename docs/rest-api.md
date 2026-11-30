@@ -220,7 +220,7 @@ retriever = vectorstore.as_retriever(
 handler = KebivoCallbackHandler(client, project_tags=["support"])
 ```
 
-Or keep returning the top documents to your model, and report when all of them score below a threshold. Pass `is_gap=min_score(threshold)`, which reads each document's relevance score from `metadata["score"]` (choose another key with `key=`). A retrieval is a gap when every document scores below the threshold, or when there are no documents. **A document with no numeric score never counts as weak**, so this predicate reports nothing unless your retriever writes the score into metadata. `as_retriever()` does not, so subclass it:
+Or keep returning the top documents to your model, and report when all of them score below a threshold. Pass `is_gap=min_score(threshold)`, which reads each document's relevance score from `metadata["score"]` (choose another key with `key=`). A retrieval is a gap when every document scores below the threshold, or when there are no documents. **A document with no numeric score never counts as weak**, so this predicate reports nothing unless your retriever writes the score into metadata. `as_retriever()` does not, so subclass it. Override both methods: `invoke` uses the first, and `ainvoke`, which async LangGraph nodes call, uses the second. With only the first, async retrievals carry no score and never report.
 
 ```python
 from kebivo_client.langchain import KebivoCallbackHandler, min_score
@@ -236,11 +236,20 @@ class ScoredRetriever(VectorStoreRetriever):
             for doc, score in pairs
         ]
 
+    async def _aget_relevant_documents(self, query, *, run_manager, **kwargs):
+        pairs = await self.vectorstore.asimilarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
 retriever = ScoredRetriever(vectorstore=vectorstore, search_kwargs={"k": 4})
 handler = KebivoCallbackHandler(client, project_tags=["support"], is_gap=min_score(0.5))
 ```
 
-Relevance scores run from 0 (unrelated) to 1 (most similar), but their spread depends on your embedding model and store, so pick the threshold from your own questions. `is_gap` accepts any function that takes the document list and returns `True` for a gap. If it raises, the error is logged and the retrieval is not reported. [`examples/frameworks/langchain/weak_retrieval.py`](../examples/frameworks/langchain/weak_retrieval.py) runs all three setups side by side without a model.
+Any real number counts as a score, including NumPy values such as the `float32` scores FAISS returns. LangChain intends relevance scores to run from 0 (unrelated) to 1 (most similar), but the range and spread depend on your store, its distance metric and your embedding model. FAISS with its default L2 distance, for example, can return negative scores for embeddings that are not normalized. Print the scores for some questions your documents answer and some they don't, and pick the threshold between them. `is_gap` accepts any function that takes the document list and returns `True` for a gap. If it raises, the error is logged and the retrieval is not reported. [`examples/frameworks/langchain/weak_retrieval.py`](../examples/frameworks/langchain/weak_retrieval.py) runs all three setups side by side without a model.
 
 In a LangGraph retrieval node, pass the graph's callback config through to the retriever so the handler sees its run:
 

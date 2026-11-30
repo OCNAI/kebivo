@@ -48,10 +48,22 @@ class Store(InMemoryVectorStore):
 
 
 class ScoredRetriever(VectorStoreRetriever):
-    """Return the top k documents with their relevance score in metadata["score"]."""
+    """Return the top k documents with their relevance score in metadata["score"].
+
+    Override both methods: LangGraph async nodes call ainvoke, which uses the async one.
+    """
 
     def _get_relevant_documents(self, query, *, run_manager, **kwargs):
         pairs = self.vectorstore.similarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+    async def _aget_relevant_documents(self, query, *, run_manager, **kwargs):
+        pairs = await self.vectorstore.asimilarity_search_with_relevance_scores(
             query, **self.search_kwargs | kwargs
         )
         return [

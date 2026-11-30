@@ -6,6 +6,7 @@ import atexit
 import logging
 import math
 from collections.abc import Callable, Sequence
+from numbers import Real
 from queue import Full, Queue
 from threading import Condition, Lock, Thread
 from typing import Any
@@ -28,10 +29,12 @@ def _no_documents(documents: Sequence[Document]) -> bool:
 def min_score(threshold: float, key: str = "score") -> GapPredicate:
     """Treat a retrieval as a gap when every document's ``metadata[key]`` is below threshold.
 
-    An empty result is a gap. A document with no numeric score is never weak, so a
-    retriever that does not record scores never reports through this predicate.
+    An empty result is a gap. Any real number counts as a score, including NumPy
+    scalars such as FAISS's ``float32``. A document with no finite numeric score is
+    never weak, so a retriever that does not record scores never reports through
+    this predicate.
     """
-    if isinstance(threshold, bool) or not isinstance(threshold, int | float):
+    if isinstance(threshold, bool) or not isinstance(threshold, Real):
         raise TypeError("threshold must be a number")
     if not math.isfinite(threshold):
         raise ValueError("threshold must be finite")
@@ -41,7 +44,7 @@ def min_score(threshold: float, key: str = "score") -> GapPredicate:
             score = document.metadata.get(key)
             if (
                 isinstance(score, bool)
-                or not isinstance(score, int | float)
+                or not isinstance(score, Real)
                 or not math.isfinite(score)
                 or score >= threshold
             ):

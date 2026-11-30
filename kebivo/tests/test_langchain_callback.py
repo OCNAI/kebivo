@@ -1,6 +1,9 @@
 """The optional callback works with a retriever and no model or network."""
 
+import asyncio
 import threading
+from collections.abc import Callable
+from fractions import Fraction
 from typing import Any, cast
 from unittest.mock import Mock
 
@@ -8,8 +11,10 @@ import pytest
 from kebivo_client import Kebivo
 from kebivo_client import langchain as callback_module
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig
+from langchain_core.vectorstores import VectorStore, VectorStoreRetriever
 
 
 class FakeRetriever(BaseRetriever):
@@ -55,6 +60,9 @@ def scored(*scores: Any) -> list[Document]:
     [
         ([], True),
         (scored(0.1, 0.49), True),
+        # Real but not int or float, like NumPy's float32 from FAISS.
+        (scored(Fraction(1, 10)), True),
+        (scored(Fraction(1, 2)), False),
         (scored(0.1, 0.5), False),
         (scored(0.9), False),
         (scored(0.1, None), False),
@@ -75,6 +83,68 @@ def test_min_score_reports_only_when_every_document_is_weak(
     assert result == documents
     assert handler.flush(5)
     assert client.calls == ([("Q", None)] if reported else [])
+
+
+class OneNoteStore(VectorStore):
+    """Scores the one note 1.0 for expense questions and 0.0 otherwise, without numpy."""
+
+    def similarity_search_with_score(
+        self, query: str, k: int = 4, **kwargs: Any
+    ) -> list[tuple[Document, float]]:
+        return [(Document(page_content="The expense limit is $180."), float("expense" in query))]
+
+    def similarity_search(self, query: str, k: int = 4, **kwargs: Any) -> list[Document]:
+        return [doc for doc, _ in self.similarity_search_with_score(query, k)]
+
+    def _select_relevance_score_fn(self) -> Callable[[float], float]:
+        return lambda similarity: similarity
+
+    @classmethod
+    def from_texts(
+        cls, texts: list[str], embedding: Embeddings, metadatas: Any = None, **kwargs: Any
+    ) -> "OneNoteStore":
+        raise NotImplementedError
+
+
+class ScoredRetriever(VectorStoreRetriever):
+    """The documented retriever: both the sync and async paths record the score."""
+
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: Any, **kwargs: Any
+    ) -> list[Document]:
+        pairs = self.vectorstore.similarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+    async def _aget_relevant_documents(
+        self, query: str, *, run_manager: Any, **kwargs: Any
+    ) -> list[Document]:
+        pairs = await self.vectorstore.asimilarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+
+def test_documented_scored_retriever_reports_from_sync_and_async_code() -> None:
+    client = FakeClient()
+    handler = callback_module.KebivoCallbackHandler(
+        cast(Kebivo, client), is_gap=callback_module.min_score(0.5)
+    )
+    retriever = ScoredRetriever(vectorstore=OneNoteStore(), search_kwargs={"k": 1})
+    config: RunnableConfig = {"callbacks": [handler]}
+    assert retriever.invoke("expense limit?", config=config)[0].metadata["score"] == 1.0
+    assert retriever.invoke("sync VPN?", config=config)[0].metadata["score"] == 0.0
+    weak = asyncio.run(retriever.ainvoke("async VPN?", config=config))
+    assert weak[0].metadata["score"] == 0.0
+    assert handler.flush(5)
+    assert client.calls == [("sync VPN?", None), ("async VPN?", None)]
 
 
 def test_min_score_reads_a_custom_metadata_key() -> None:
