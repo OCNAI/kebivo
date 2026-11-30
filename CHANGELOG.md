@@ -7,6 +7,9 @@
 - Webhook `feedback` now carries `conversation_id` and `source_event_id` as sent with the report, or `null`, so a receiver can link back to the conversation. Nothing else in the payload changes, and `user_reference` is still never sent.
 - **Possible duplicates** in the inbox no longer pairs a real group with a sample-data group that asks the same question.
 - On a phone, the group page shows Status, then Occurrences, then notes and tags. The desktop layout is unchanged.
+- The LangChain `KebivoCallbackHandler` can report weak retrievals, not only empty ones. Pass `is_gap=min_score(0.5)` to report when every returned document's `metadata["score"]` is below 0.5; documents with no score never count as weak, and NumPy scores such as FAISS's count like Python numbers. The default is unchanged. The docs now say plainly that a default `vectorstore.as_retriever()` never reports, and show the two setups that do. See [LangChain and LangGraph](docs/rest-api.md#langchain-and-langgraph).
+- The Python and TypeScript SDKs have `list_open_gaps()`, which reads one page of open gaps with a `gaps:read` token and takes the endpoint's `status`, `sort`, `limit` and `cursor` parameters.
+- The Python SDK README explains that the client is synchronous and shows how async apps call it with `asyncio.to_thread`.
 
 ## 0.5.1 — 2026-11-28
 

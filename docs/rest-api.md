@@ -167,9 +167,28 @@ The questions are text your end users typed, and can include names, email addres
 - Keep it in a secret store and out of public CI logs.
 - Revoke it as soon as it is no longer needed. Revocation takes effect on the next request.
 
+Both SDKs wrap this endpoint as `list_open_gaps()`, with the same `status`, `sort`, `limit` and `cursor` parameters. Each call returns one page; pass `next_cursor` back as `cursor` with the same filters until it is `null`:
+
+```python
+import os
+from kebivo_client import Kebivo
+
+reader = Kebivo(os.environ["KEBIVO_URL"], os.environ["KEBIVO_READ_TOKEN"])
+cursor = None
+while True:
+    page = reader.list_open_gaps(sort="occurrences", limit=50, cursor=cursor)
+    for gap in page["items"]:
+        print(gap["occurrence_count"], gap["question"])
+    cursor = page["next_cursor"]
+    if cursor is None:
+        break
+```
+
+A token without `gaps:read` raises `KebivoHTTPError` with `status_code` 403 and `code` `scope_required`. From 0.5.1 its `message` names the missing scope and `details.required_scope` is `gaps:read`.
+
 ## Python SDK
 
-The [standalone Python SDK](../sdk/python/README.md) provides `Kebivo(url, token, timeout=10)`, `report_gap(...)`, and `submit_correction(...)`. It creates and reuses an idempotency key across retries, handles `Retry-After`, and raises typed errors. Install it directly from GitHub; it is not published to PyPI.
+The [standalone Python SDK](../sdk/python/README.md) provides `Kebivo(url, token, timeout=10)`, `report_gap(...)`, `submit_correction(...)` and `list_open_gaps(...)`. It creates and reuses an idempotency key across retries, handles `Retry-After`, and raises typed errors. Install it directly from GitHub; it is not published to PyPI.
 
 ### LangChain and LangGraph
 
@@ -179,7 +198,7 @@ Install the `kebivo-client[langchain]` extra with its optional callback dependen
 pip install './sdk/python[langchain]'
 ```
 
-Attach the handler to a LangChain retriever. An empty document list reports the retriever query as a knowledge gap. A nonempty result does not report. Reports use a bounded background queue and one worker, so Kebivo retries never delay retrieval. A full queue drops reports with a warning, and delivery errors are logged rather than raised. Call `handler.flush(timeout=1)` before shutdown to wait for accepted reports.
+Attach the handler to a LangChain retriever. By default, an empty document list reports the retriever query as a knowledge gap and a nonempty result does not report. Reports use a bounded background queue and one worker, so Kebivo retries never delay retrieval. A full queue drops reports with a warning, and delivery errors are logged rather than raised. Call `handler.flush(timeout=1)` before shutdown to wait for accepted reports.
 
 ```python
 import os
@@ -190,6 +209,49 @@ client = Kebivo(os.environ["KEBIVO_URL"], os.environ["KEBIVO_TOKEN"])
 handler = KebivoCallbackHandler(client, project_tags=["support"])
 documents = retriever.invoke(question, config={"callbacks": [handler]})
 ```
+
+**A default retriever never reports.** `vectorstore.as_retriever()` returns its `k` nearest documents whenever the store has any, however poor the match, so the empty-list rule never fires. Use one of these two setups instead.
+
+Have the retriever drop weak matches, so a weak retrieval comes back empty:
+
+```python
+retriever = vectorstore.as_retriever(
+    search_type="similarity_score_threshold",
+    search_kwargs={"k": 4, "score_threshold": 0.5},
+)
+handler = KebivoCallbackHandler(client, project_tags=["support"])
+```
+
+Or keep returning the top documents to your model, and report when all of them score below a threshold. Pass `is_gap=min_score(threshold)`, which reads each document's relevance score from `metadata["score"]` (choose another key with `key=`). A retrieval is a gap when every document scores below the threshold, or when there are no documents. **A document with no numeric score never counts as weak**, so this predicate reports nothing unless your retriever writes the score into metadata. `as_retriever()` does not, so subclass it. Override both methods: `invoke` uses the first, and `ainvoke`, which async LangGraph nodes call, uses the second. With only the first, async retrievals carry no score and never report.
+
+```python
+from kebivo_client.langchain import KebivoCallbackHandler, min_score
+from langchain_core.vectorstores import VectorStoreRetriever
+
+class ScoredRetriever(VectorStoreRetriever):
+    def _get_relevant_documents(self, query, *, run_manager, **kwargs):
+        pairs = self.vectorstore.similarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+    async def _aget_relevant_documents(self, query, *, run_manager, **kwargs):
+        pairs = await self.vectorstore.asimilarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+retriever = ScoredRetriever(vectorstore=vectorstore, search_kwargs={"k": 4})
+handler = KebivoCallbackHandler(client, project_tags=["support"], is_gap=min_score(0.5))
+```
+
+Any real number counts as a score, including NumPy values such as the `float32` scores FAISS returns. LangChain intends relevance scores to run from 0 (unrelated) to 1 (most similar), but the range and spread depend on your store, its distance metric and your embedding model. FAISS with its default L2 distance, for example, can return negative scores for embeddings that are not normalized. Print the scores for some questions your documents answer and some they don't, and pick the threshold between them. `is_gap` accepts any function that takes the document list and returns `True` for a gap. If it raises, the error is logged and the retrieval is not reported. [`examples/frameworks/langchain/weak_retrieval.py`](../examples/frameworks/langchain/weak_retrieval.py) runs all three setups side by side without a model.
 
 In a LangGraph retrieval node, pass the graph's callback config through to the retriever so the handler sees its run:
 
@@ -206,11 +268,11 @@ result = graph.invoke(
 )
 ```
 
-Here `retriever`, `question`, and `graph` are your existing application objects; register `retrieve` as a node in the graph. This reports only an empty retrieval, without needing a model to decide to call a tool.
+Here `retriever`, `question`, and `graph` are your existing application objects; register `retrieve` as a node in the graph. This reports a retrieval the handler counts as a gap, without needing a model to decide to call a tool.
 
 ## TypeScript SDK
 
-The [standalone TypeScript SDK](../sdk/typescript/README.md) provides the same calls and retry behavior for Node 20+ using global `fetch`, with no runtime dependencies. Install it by local path or copy its ESM file. It is not published to npm. Keep project tokens on the server; never embed them in browser code.
+The [standalone TypeScript SDK](../sdk/typescript/README.md) provides the same calls, including `list_open_gaps({ status, sort, limit, cursor })`, and the same retry behavior for Node 20+ using global `fetch`, with no runtime dependencies. Install it by local path or copy its ESM file. It is not published to npm. Keep project tokens on the server; never embed them in browser code.
 
 ## Examples
 
