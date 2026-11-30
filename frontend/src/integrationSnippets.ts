@@ -17,7 +17,7 @@ export function sampleBody(kind: FeedbackKind): Record<string, unknown> {
     conversation_id: 'order-support-001',
     metadata: { retrieval_top_score: 0.41 },
     ...(kind === 'knowledge_correction'
-      ? { correction: 'Use the account recovery page.', source_reference: 'https://example.org/help' }
+      ? { correction: 'We ship to Mexico from December.', source_reference: 'https://example.org/shipping' }
       : {}),
   };
 }

@@ -239,6 +239,10 @@ def test_first_report_counts_real_events_and_is_project_scoped(tmp_path: Path) -
         "count": 0,
         "latest": None,
     }
+    assert client.get("/api/v1/projects/missing/first-report").status_code == 404
+    assert client.get(path, headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    client.cookies.clear()
+    assert client.get(path).status_code == 401
     app.state.engine.dispose()
 
 
