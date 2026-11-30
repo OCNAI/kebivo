@@ -234,7 +234,7 @@ def test_first_report_counts_real_events_and_is_project_scoped(tmp_path: Path) -
         member = db.get(FeedbackGroupMember, submitted.json()["event_id"])
         assert member is not None
         assert result["latest"]["group_id"] == member.group_id
-    assert result["latest"]["received_at"]
+    assert result["latest"]["received_at"].endswith("+00:00")
     assert client.get(f"/api/v1/projects/{other['id']}/first-report").json() == {
         "count": 0,
         "latest": None,

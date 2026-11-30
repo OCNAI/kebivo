@@ -14,6 +14,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from kebivo.admin_feedback import _iso_utc
 from kebivo.admin_groups import _reject_bearer
 from kebivo.auth import AdminAuth, _peer_ip
 from kebivo.feedback.ingest import RateLimited, StorageBusy, ingest
@@ -414,7 +415,7 @@ def install_project_routes(app: Any) -> None:
             "latest": None
             if latest is None
             else {
-                "received_at": latest[0].isoformat(),
+                "received_at": _iso_utc(latest[0]),
                 "token_name": latest[1],
                 "group_id": latest[2],
             },
