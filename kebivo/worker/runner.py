@@ -1272,6 +1272,8 @@ class Worker:
             created_at=event.created_at,
             group_id=group.id,
             occurrence_count=group.occurrence_count,
+            conversation_id=event.conversation_id,
+            source_event_id=event.source_event_id,
         )
 
     async def _deliver(self, identifier: str, trigger: Literal["auto", "manual"] = "auto") -> None:

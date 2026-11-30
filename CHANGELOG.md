@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Each occurrence on the group page shows its conversation ID and source event ID, with a button to copy each one. Fields that were not sent are left out.
+- Webhook payloads are now schema version `1.1`: `feedback` carries `conversation_id` and `source_event_id` as sent with the report, or `null`. Nothing else changes, and `user_reference` is still never sent. The [payload schema](docs/webhook-payload.schema.json) accepts both `1.0` and `1.1`; if your receiver validates against the 1.0 schema, which only allows `"1.0"`, switch to the new one.
+- **Possible duplicates** in the inbox no longer pairs a real group with a sample-data group that asks the same question.
+- On a phone, the group page shows Status, then Occurrences, then notes and tags. The desktop layout is unchanged.
+
 ## 0.5.1 — 2026-11-28
 
 Safer upgrades: migrations are all or nothing, the container saves a copy before it migrates, and only one Kebivo can use a data volume at a time.

@@ -53,13 +53,13 @@ Slack receives a header with the project name, a line with the counts, and one s
 
 ## Webhook payload and verification
 
-Webhook requests carry JSON conforming to [payload schema v1.0](webhook-payload.schema.json). A delivery contains the following fields; optional feedback values are JSON `null`:
+Webhook requests carry JSON conforming to [payload schema v1.1](webhook-payload.schema.json). A delivery contains the following fields; optional feedback values are JSON `null`:
 
 ```json
-{"schema_version":"1.0","delivery_id":"8db7199a-8e08-4ac5-b67d-99a75ccfe3dd","event_id":"73082266-8ea0-4be6-9842-fca43c099730","group_id":"756bf342-124d-4bd2-af29-1ec986d49681","event_type":"knowledge_gap","project":{"id":"35cad774-97bf-4dca-9e30-fcf44d407f06","name":"Example"},"feedback":{"question":"How does this work?","correction":null,"context":null},"tags":["docs"],"occurrence_count":1,"created_at":"2026-10-17T12:00:00+00:00","test":false}
+{"schema_version":"1.1","delivery_id":"8db7199a-8e08-4ac5-b67d-99a75ccfe3dd","event_id":"73082266-8ea0-4be6-9842-fca43c099730","group_id":"756bf342-124d-4bd2-af29-1ec986d49681","event_type":"knowledge_gap","project":{"id":"35cad774-97bf-4dca-9e30-fcf44d407f06","name":"Example"},"feedback":{"question":"How does this work?","correction":null,"context":null,"conversation_id":"conv_8f3a2c","source_event_id":null},"tags":["docs"],"occurrence_count":1,"created_at":"2026-10-17T12:00:00+00:00","test":false}
 ```
 
-The payload excludes metadata, user references, token data and IP addresses. A test send has `test:true` and synthetic IDs. The sender sets `Content-Type: application/json`, `X-Delivery-ID`, and `User-Agent: Kebivo-webhook/1`. Authentication can be absent, a bearer token in `Authorization`, or one configured static header. Up to ten other custom headers are supported.
+`feedback.conversation_id` and `feedback.source_event_id` are the identifiers the report was sent with, unchanged, so a receiver can link back to the conversation in your own logs or tracing tool. They were added in 1.1. A 1.0 payload has neither field, and the 1.1 schema accepts both versions; if you pinned the 1.0 schema, which only allows `schema_version` `"1.0"`, switch to this one. The payload excludes metadata, user references, token data and IP addresses. A test send has `test:true` and synthetic IDs. The sender sets `Content-Type: application/json`, `X-Delivery-ID`, and `User-Agent: Kebivo-webhook/1`. Authentication can be absent, a bearer token in `Authorization`, or one configured static header. Up to ten other custom headers are supported.
 
 When signing is enabled, `webhook-id` is the delivery ID and stays fixed across retries. `webhook-timestamp` is Unix seconds. `webhook-signature` is `v1,` followed by base64 of HMAC-SHA256 over `webhook-id + "." + webhook-timestamp + "." + raw_body`, using the base64-decoded part of the `whsec_` secret as key. Verify the raw request bytes before parsing JSON, compare signatures in constant time, and reject timestamps more than five minutes from your clock. Deduplicate accepted requests by `webhook-id` because retries can repeat a delivery.
 
