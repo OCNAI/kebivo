@@ -94,11 +94,22 @@ test('setup, inbox, and group detail have no serious or critical axe violations'
   // Phone order: Status, then Occurrences, then notes and tags. Desktop keeps Triage beside Occurrences.
   const top = async (name: string) => (await page.getByRole('heading', { name, exact: true }).boundingBox())!;
   expect((await top('Occurrences')).x, 'desktop occurrences left of triage').toBeLessThan((await top('Triage')).x);
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await expect(page.getByText('user_reference', { exact: false })).toHaveCount(0);
+  const occurrencesList = page.locator('[aria-labelledby="occurrences-title"] article');
+  await expect(occurrencesList).toHaveCount(2);
+  await expect(occurrencesList.filter({ has: page.locator('.trace-id') })).toHaveCount(1);
+  await expect(occurrencesList.filter({ hasNot: page.locator('.trace-id') })).toHaveCount(1);
+  await expect(page.locator('.trace-id code')).toContainText(['conv_hr_vacation_42', 'msg_9001']);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy conversation id conv_hr_vacation_42' }).click();
+  await expect(page.getByRole('status')).toContainText('Conversation ID copied.');
   await page.setViewportSize({ width: 390, height: 844 });
   const [triage, occurrences, notes] = [await top('Triage'), await top('Occurrences'), await top('Administrator notes')];
   expect(triage.y, 'phone: status before occurrences').toBeLessThan(occurrences.y);
   expect(occurrences.y, 'phone: occurrences before notes').toBeLessThan(notes.y);
-  await expect(page.locator('.trace-id code', { hasText: 'conv_hr_vacation_42' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth), 'group page has no sideways scroll at 390px').toBeLessThanOrEqual(390);
+  await check(page, 'group detail at 390px');
   process.stdout.write(`AXE_RESULTS ${JSON.stringify(axeResults)}\n`);
 });
 
