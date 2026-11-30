@@ -4,6 +4,7 @@ import threading
 from typing import Any, cast
 from unittest.mock import Mock
 
+import pytest
 from kebivo_client import Kebivo
 from kebivo_client import langchain as callback_module
 from langchain_core.documents import Document
@@ -40,6 +41,69 @@ def test_reports_only_empty_retrieval_and_uses_query() -> None:
     assert handler.flush(5)
     assert client.calls == [("Where is the VPN guide?", ["support"])]
     assert handler._queries == {}
+
+
+def scored(*scores: Any) -> list[Document]:
+    return [
+        Document(page_content=f"doc {index}", metadata={} if score is None else {"score": score})
+        for index, score in enumerate(scores)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("documents", "reported"),
+    [
+        ([], True),
+        (scored(0.1, 0.49), True),
+        (scored(0.1, 0.5), False),
+        (scored(0.9), False),
+        (scored(0.1, None), False),
+        (scored(None), False),
+        (scored("0.1"), False),
+        (scored(True), False),
+        (scored(float("nan")), False),
+    ],
+)
+def test_min_score_reports_only_when_every_document_is_weak(
+    documents: list[Document], reported: bool
+) -> None:
+    client = FakeClient()
+    handler = callback_module.KebivoCallbackHandler(
+        cast(Kebivo, client), is_gap=callback_module.min_score(0.5)
+    )
+    result = FakeRetriever(documents=documents).invoke("Q", config={"callbacks": [handler]})
+    assert result == documents
+    assert handler.flush(5)
+    assert client.calls == ([("Q", None)] if reported else [])
+
+
+def test_min_score_reads_a_custom_metadata_key() -> None:
+    is_gap = callback_module.min_score(0.5, key="relevance")
+    assert is_gap([Document(page_content="a", metadata={"relevance": 0.2, "score": 0.9})])
+    assert not is_gap([Document(page_content="a", metadata={"score": 0.1})])
+    with pytest.raises(ValueError):
+        callback_module.min_score(float("inf"))
+    with pytest.raises(TypeError):
+        callback_module.min_score(cast(float, "0.5"))
+
+
+def test_failing_gap_predicate_does_not_break_retriever(monkeypatch: Any) -> None:
+    client = FakeClient()
+
+    def broken(_documents: Any) -> bool:
+        raise KeyError("score")
+
+    handler = callback_module.KebivoCallbackHandler(cast(Kebivo, client), is_gap=broken)
+    logged = Mock()
+    monkeypatch.setattr(callback_module.logger, "exception", logged)
+    documents = scored(0.1)
+    assert FakeRetriever(documents=documents).invoke("Q", config={"callbacks": [handler]}) == (
+        documents
+    )
+    assert handler.flush(5)
+    assert client.calls == []
+    assert handler._queries == {}
+    logged.assert_called_once_with("Could not report Kebivo retrieval gap")
 
 
 def test_reporting_failure_does_not_break_retriever(monkeypatch: Any) -> None:
