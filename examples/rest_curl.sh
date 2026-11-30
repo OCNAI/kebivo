@@ -2,7 +2,7 @@
 # Submit one knowledge gap to Kebivo with curl.
 #
 #   KEBIVO_URL=http://127.0.0.1:8000 KEBIVO_TOKEN=<project token> \
-#     bash examples/rest_curl.sh "How do I reset my corporate VPN?"
+#     bash examples/rest_curl.sh "Do you ship to Mexico?"
 #
 # One Idempotency-Key is reused for every retry. curl retries 429, 5xx and
 # network errors (refused or reset connections, timeouts): six attempts,
@@ -13,7 +13,7 @@ set -euo pipefail
 
 : "${KEBIVO_TOKEN:?Set KEBIVO_TOKEN to a project token}"
 url="${KEBIVO_URL:-http://127.0.0.1:8000}"
-question="${1:-How do I reset my corporate VPN?}"
+question="${1:-Do you ship to Mexico?}"
 key="${IDEMPOTENCY_KEY:-$(python3 -c 'import uuid; print(uuid.uuid4())')}"
 body="$(QUESTION="$question" python3 -c 'import json, os; print(json.dumps({"event_type": "knowledge_gap", "question": os.environ["QUESTION"], "tags": ["it"]}))')"
 

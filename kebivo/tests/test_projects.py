@@ -180,14 +180,13 @@ def test_admin_test_event_uses_ingest_and_limits_writes(
         events = db.scalars(select(FeedbackEvent).order_by(FeedbackEvent.created_at)).all()
         assert len(events) == 2
         assert all(
-            event.question == "Kebivo test event: How do I reset my corporate VPN?"
-            for event in events
+            event.question == "Kebivo test event: Do you ship to Mexico?" for event in events
         )
         assert all(event.api_token_id is None and event.submitted_via == "rest" for event in events)
         assert len(db.scalars(select(ProcessingJob)).all()) == 2
         assert len(db.scalars(select(FeedbackGroupMember)).all()) == 2
         tags = db.scalars(select(Tag.slug).join(FeedbackEventTag)).all()
-        assert tags == ["kebivo-test", "kebivo-test"]
+        assert sorted(tags) == ["kebivo-test", "kebivo-test", "shipping", "shipping"]
         audits = db.scalars(
             select(AuditEvent).where(AuditEvent.action == "project.test_event_sent")
         ).all()
@@ -200,6 +199,50 @@ def test_admin_test_event_uses_ingest_and_limits_writes(
     client.post(f"/api/v1/projects/{project['id']}/archive", headers=headers)
     archived = client.post(path, headers=headers)
     assert archived.status_code == 409
+    app.state.engine.dispose()
+
+
+def test_first_report_counts_real_events_and_is_project_scoped(tmp_path: Path) -> None:
+    client, app = make_client(tmp_path / "first-report.db")
+    headers = write_headers(client)
+    project = client.post(
+        "/api/v1/projects", json={"name": "Store", "slug": "store"}, headers=headers
+    ).json()
+    other = client.post(
+        "/api/v1/projects", json={"name": "Other", "slug": "other"}, headers=headers
+    ).json()
+    path = f"/api/v1/projects/{project['id']}/first-report"
+    assert client.get(path).json() == {"count": 0, "latest": None}
+    assert (
+        client.post(f"/api/v1/projects/{project['id']}/test-event", headers=headers).status_code
+        == 202
+    )
+    assert client.get(path).json() == {"count": 0, "latest": None}
+    token = client.post(
+        f"/api/v1/projects/{project['id']}/tokens", json={"name": "storefront"}, headers=headers
+    ).json()["token"]
+    submitted = client.post(
+        "/api/v1/feedback",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"event_type": "knowledge_gap", "question": "Do you ship internationally?"},
+    )
+    assert submitted.status_code == 202
+    result = client.get(path).json()
+    assert result["count"] == 1
+    assert result["latest"]["token_name"] == "storefront"
+    with app.state.session_factory() as db:
+        member = db.get(FeedbackGroupMember, submitted.json()["event_id"])
+        assert member is not None
+        assert result["latest"]["group_id"] == member.group_id
+    assert result["latest"]["received_at"].endswith("+00:00")
+    assert client.get(f"/api/v1/projects/{other['id']}/first-report").json() == {
+        "count": 0,
+        "latest": None,
+    }
+    assert client.get("/api/v1/projects/missing/first-report").status_code == 404
+    assert client.get(path, headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    client.cookies.clear()
+    assert client.get(path).status_code == 401
     app.state.engine.dispose()
 
 

@@ -2,7 +2,7 @@
 
 Usage:
     KEBIVO_URL=http://127.0.0.1:8000 KEBIVO_TOKEN=<project token> \
-        python examples/rest_python.py --question "How do I reset my corporate VPN?" --tag it
+        python examples/rest_python.py --question "Do you ship to Mexico?" --tag shipping
 
 The script sends one Idempotency-Key for every attempt, so a retry after a
 timeout or a 5xx answer cannot create a second event. It retries 429 (after
@@ -75,7 +75,7 @@ def submit(url: str, token: str, body: dict[str, object], key: str, attempts: in
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--question", default="How do I reset my corporate VPN?")
+    parser.add_argument("--question", default="Do you ship to Mexico?")
     parser.add_argument("--tag", action="append", dest="tags", default=None)
     parser.add_argument("--context", help="Optional context the agent had")
     parser.add_argument(
@@ -91,7 +91,7 @@ def main() -> None:
     body: dict[str, object] = {
         "event_type": "knowledge_gap",
         "question": args.question,
-        "tags": args.tags if args.tags is not None else ["it"],
+        "tags": args.tags if args.tags is not None else ["shipping"],
     }
     if args.context:
         body["context"] = args.context
