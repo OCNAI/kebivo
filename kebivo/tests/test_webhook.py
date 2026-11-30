@@ -196,7 +196,7 @@ def test_local_receiver_signed_payload_and_redirect(monkeypatch: Any) -> None:
 def test_worker_retries_real_webhook_with_stable_signature(tmp_path: Path) -> None:
     from sqlalchemy import select
 
-    from kebivo.models import Delivery, DeliveryAttempt, Destination
+    from kebivo.models import Delivery, DeliveryAttempt, Destination, FeedbackEvent
     from kebivo.security.secretbox import SecretBox
     from kebivo.tests.test_worker import due, route, setup_worker
 
@@ -240,6 +240,11 @@ def test_worker_retries_real_webhook_with_stable_signature(tmp_path: Path) -> No
                 destination_id,
                 {"url": f"http://127.0.0.1:{server.server_port}/hook", "signing_secret": secret},
             )
+            event = db.get(FeedbackEvent, event_id)
+            assert event is not None
+            event.conversation_id = "conv-canary"
+            event.source_event_id = "source-canary"
+            event.user_reference = "user-reference-canary"
             db.commit()
         delivery_id = route(worker, factory, event_id)
 
@@ -262,6 +267,10 @@ def test_worker_retries_real_webhook_with_stable_signature(tmp_path: Path) -> No
             payload = json.loads(body)
             Draft202012Validator(schema, format_checker=FormatChecker()).validate(payload)
             assert payload["delivery_id"] == delivery_id
+            assert payload["schema_version"] == "1.1"
+            assert payload["feedback"]["conversation_id"] == "conv-canary"
+            assert payload["feedback"]["source_event_id"] == "source-canary"
+            assert b"user-reference-canary" not in body and b"user_reference" not in body
             ids.add(headers["webhook-id"])
             signed = f"{headers['webhook-id']}.{headers['webhook-timestamp']}.".encode() + body
             expected = (
@@ -280,6 +289,26 @@ def test_worker_retries_real_webhook_with_stable_signature(tmp_path: Path) -> No
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def test_payload_schema_accepts_1_0_and_1_1_without_trace_ids() -> None:
+    schema = json.loads(
+        (Path(__file__).parents[2] / "docs/webhook-payload.schema.json").read_text()
+    )
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    payload = make_test_payload()
+    assert payload["schema_version"] == "1.1"
+    assert payload["feedback"]["conversation_id"] is None
+    assert payload["feedback"]["source_event_id"] is None
+    validator.validate(payload)
+    legacy = {**payload, "schema_version": "1.0"}
+    legacy["feedback"] = {
+        key: payload["feedback"][key] for key in ("question", "correction", "context")
+    }
+    validator.validate(legacy)
+    leaked = {**payload, "feedback": {**payload["feedback"], "user_reference": "someone"}}
+    assert not validator.is_valid(leaked)
+    assert not validator.is_valid({**payload, "schema_version": "2.0"})
 
 
 def test_rebinding_is_checked_on_each_attempt(monkeypatch: Any) -> None:

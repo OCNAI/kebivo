@@ -87,21 +87,118 @@ test('setup with sample data leads to a connected project; only a real report sh
   await expect(tokenField).toBeInViewport();
   await expect(page.getByRole('heading', { name: 'Connect an application' })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Send test event' })).toBeInViewport();
+  await page.locator('.connect-panel .snippet-code').scrollIntoViewIfNeeded();
   await expect(page.locator('.connect-panel .snippet-code')).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Add rule' })).toBeHidden();
   await expect(page.locator('.configuration-disclosure')).not.toHaveAttribute('open');
   const token = await tokenField.inputValue();
-  await page.screenshot({ path: path.join(ARTIFACTS, 'project-token-1280.png') });
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'project-connect-1280.png') });
   await noSeriousAxeViolations(page, 'project page after the token');
+
+  // Keep the credential outside the evidence and verify the new report-status state directly.
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const reportStatus = page.locator('.first-report [role="status"]');
+  await expect(reportStatus).toContainText('Waiting for your first report.');
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-waiting-1366.png') });
+  await noSeriousAxeViolations(page, 'project page while waiting for a report');
+
+  const { api, admin } = await loginApi(baseURL!);
+  const projects = await admin.call<{ items: { id: string; name: string; is_sample: boolean }[] }>('GET', '/projects?limit=100');
+  const supportProject = projects.items.find(project => project.name === 'My support bot' && !project.is_sample)!;
+  const projectUrl = `/?project=${encodeURIComponent(supportProject.id)}`;
 
   await page.getByRole('button', { name: 'Send test event' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Test event sent.' })).toBeVisible();
+  await expect(reportStatus).toContainText('Waiting for your first report.');
+  await expect(page.locator('.first-report')).toContainText('Test events don’t count.');
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-test-event-1366.png') });
 
-  const { api, admin } = await loginApi(baseURL!);
+  const projectGroups = () => admin.call<{ items: { id: string; representative: { question_excerpt: string }; tags: { slug: string }[] }[] }>(
+    'GET', `/admin/groups?project_id=${supportProject.id}&limit=100`,
+  );
+  await expect.poll(async () => (await projectGroups()).items.some(
+    group => group.representative.question_excerpt === 'Kebivo test event: Do you ship to Mexico?',
+  )).toBe(true);
+  const testGroup = (await projectGroups()).items.find(
+    group => group.representative.question_excerpt === 'Kebivo test event: Do you ship to Mexico?',
+  )!;
+  expect(testGroup.tags.map(tag => tag.slug)).toEqual(expect.arrayContaining(['kebivo-test', 'shipping']));
+  const shop = projects.items.find(project => project.name === 'Shop assistant' && project.is_sample)!;
+  const sampleGroups = await admin.call<{ items: { id: string; representative: { question_excerpt: string } }[] }>(
+    'GET', `/admin/groups?project_id=${shop.id}&limit=100`,
+  );
+  expect(sampleGroups.items.some(group => group.representative.question_excerpt === 'Do you ship to Canada?')).toBe(true);
+  expect(sampleGroups.items.some(group => group.id === testGroup.id)).toBe(false);
+
+  // Switching away and back must not carry the test-event notice into another project.
+  await page.getByRole('button', { name: /Shop assistant/ }).click();
+  await expect(page.getByRole('heading', { name: 'Shop assistant', level: 2 })).toBeVisible();
+  await expect(page.locator('.first-report')).toHaveCount(0);
+  await page.getByRole('button', { name: /My support bot/ }).click();
+  await expect(page.getByRole('heading', { name: /My support bot/, level: 2 })).toBeVisible();
+  await expect(reportStatus).toContainText('Waiting for your first report.');
+  await expect(page.locator('.first-report')).not.toContainText('Test events don’t count.');
+
   expect(await admin.call<{ show: boolean }>('GET', '/admin/star-prompt')).toEqual({ show: false });
   await starPromptLoaded(page, '/inbox');
-  await expect(page.getByText('Kebivo test event: How do I reset my corporate VPN?').first()).toBeVisible();
+  await expect(page.getByText('Kebivo test event: Do you ship to Mexico?').first()).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Support Kebivo' })).toHaveCount(0);
+  await page.goto(projectUrl);
+  await expect(page.getByRole('heading', { name: /My support bot/, level: 2 })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHorizontalScroll(page);
+  await expect(reportStatus).toContainText('Waiting for your first report.');
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-waiting-390.png') });
+  await noSeriousAxeViolations(page, 'mobile project page while waiting for a report');
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const realReport = await api.post('/api/v1/feedback', {
+    headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': `first-report-${Date.now()}` },
+    data: {
+      event_type: 'knowledge_gap', question: 'Do you ship to Mexico?', tags: ['shipping'],
+      previous_answer: 'We currently ship to the United States and Canada.',
+      context: 'The customer is asking about international shipping availability.',
+      metadata: { retrieval_top_score: 0.41 },
+    },
+  });
+  expect(realReport.status(), await realReport.text()).toBe(202);
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(reportStatus).toContainText('Received 1 report, latest from token Production less than a minute ago.');
+  const latest = page.getByRole('link', { name: 'View latest report' });
+  await expect(latest).toHaveAttribute('href', /^\/inbox\/groups\//);
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-received-1366.png') });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(reportStatus).toContainText('Received 1 report, latest from token Production less than a minute ago.');
+  await noHorizontalScroll(page);
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-received-390.png') });
+  await noSeriousAxeViolations(page, 'mobile project page after a report arrives');
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await latest.click();
+  await expect(page.getByText('We currently ship to the United States and Canada.')).toBeVisible();
+  await expect(page.getByText('The customer is asking about international shipping availability.')).toBeVisible();
+  await page.getByText('Technical details', { exact: true }).click();
+  await expect(page.getByText(/retrieval_top_score.*0\.41/)).toBeVisible();
+
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  await expect(page.locator('main')).toContainText('docker run -e');
+  await expect(page.locator('main .dashboard-heading a[href="https://docs.kebivo.com/self-hosting/#configuration"]')).toHaveCount(1);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'settings-1366.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHorizontalScroll(page);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'settings-390.png'), fullPage: true });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /Shop assistant/ }).click();
+  await expect(page.getByRole('heading', { name: 'Shop assistant', level: 2 })).toBeVisible();
+  await expect(page.locator('.first-report')).toHaveCount(0);
+  await expect(page.getByText("Sample projects can't have tokens or receive events.")).toBeVisible();
 
   // The same steps on a phone, with the sample data still loaded.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -126,7 +223,7 @@ test('setup with sample data leads to a connected project; only a real report sh
   await expect(small.getByRole('textbox', { name: 'New token' })).toBeInViewport();
   await expect(small.getByRole('heading', { name: 'Connect an application' })).toBeInViewport();
   await noHorizontalScroll(small);
-  await small.screenshot({ path: path.join(ARTIFACTS, 'project-token-390.png') });
+  await small.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'project-connect-390.png') });
   await phone.close();
 
   // A real report through the REST API is what shows the star prompt.

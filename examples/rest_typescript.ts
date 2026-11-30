@@ -1,7 +1,7 @@
 // Submit one knowledge gap to Kebivo with the fetch API in Node 24.
 //
 //   KEBIVO_URL=http://127.0.0.1:8000 KEBIVO_TOKEN=<project token> \
-//     node examples/rest_typescript.ts "How do I reset my corporate VPN?"
+//     node examples/rest_typescript.ts "Do you ship to Mexico?"
 //
 // Node runs this file directly (built-in type stripping, no build step). One
 // Idempotency-Key is reused for every attempt; 429, 5xx and network errors are
@@ -61,9 +61,9 @@ if (!token) {
   console.error("Set KEBIVO_TOKEN to a project token");
   process.exit(2);
 }
-const question = process.argv[2] ?? "How do I reset my corporate VPN?";
+const question = process.argv[2] ?? "Do you ship to Mexico?";
 process.exitCode = await submit(process.env.KEBIVO_URL ?? "http://127.0.0.1:8000", token, {
   event_type: "knowledge_gap",
   question,
-  tags: ["it"],
+  tags: ["shipping"],
 });

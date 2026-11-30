@@ -17,7 +17,7 @@ from conftest import APP, Admin, mcp_session, record_content, run, unique
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
 SNIPPETS = ROOT / "frontend" / "src" / "integrationSnippets.ts"
-SAMPLE_QUESTION = "How do I reset my corporate VPN?"
+SAMPLE_QUESTION = "Do you ship to Mexico?"
 
 
 def _run(command: list[str], token: str, url: str = APP, **env: str) -> dict[str, Any]:
