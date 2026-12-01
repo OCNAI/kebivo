@@ -75,7 +75,7 @@ A wrong-origin 403 lists configured `ALLOWED_ORIGINS` when set. With an empty li
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `APP_BIND_ADDRESS`, `APP_PORT` | `127.0.0.1`, `8000` | Compose only: the host address and port. Keep loopback behind a reverse proxy. |
-| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs whose `X-Forwarded-For` is used for client-IP rate limits. Forwarded headers from other peers are ignored. |
+| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs whose `X-Forwarded-For` is used for client-IP login and rate limits. Forwarded headers from other peers are ignored. If `ALLOWED_ORIGINS` has a public `https://` origin and this is empty, the log and **Settings** warn that every client shares one address, so one client's failed logins can lock out the rest. |
 | `MCP_ENABLED` | `true` | `false` removes `/mcp` at startup. |
 | `MCP_ALLOWED_HOSTS` | Empty | Extra `host` or `host:port` values accepted in the MCP `Host` header. Loopback and hosts from `ALLOWED_ORIGINS` are always allowed. |
 
@@ -121,6 +121,7 @@ Values are whole days from 1 to 36500; `0` turns off automatic deletion for that
 | `APP_ENV` | `production` in the image | `development`, `test` or `production`. Production enforces the key and origin rules. |
 | `DATABASE_URL` | `sqlite:////data/app.sqlite3` | Must be a SQLite file URL; SQLite URI mode (`uri=true`) is unsupported. Compose fixes it to the volume. |
 | `DATABASE_PATH` | From `DATABASE_URL` | Optional. If you set it, it must name the same file as `DATABASE_URL`, or startup stops. Prefer setting only `DATABASE_URL`. |
+| `KEBIVO_SECRETS_FILE` | `/data/kebivo-secrets.env` in the image | Where the image keeps generated keys. On a fresh volume with `SECRET_KEY` or `ENCRYPTION_KEY` unset, startup writes the missing ones here (mode 0600), then reads them from this file on every start. An environment key that differs from the file stops startup. Set it empty to turn this off and pass both keys yourself. |
 | `DISPLAY_NAME` | `Kebivo` | Backend display name (the OpenAPI title). The UI name comes from `config/project.json` at build time. |
 
 Compose passes only the variables listed in `compose.yaml`. Restart the container after changing `.env`: `docker compose up -d`.
@@ -247,6 +248,8 @@ Only one Kebivo can use a data volume at a time. The container holds a lock on `
 4. Check the version in **Settings** or with `docker compose exec app python -m kebivo.cli version`.
 
 The data volume survives the rebuild. To go back, restore the backup you took and check out the matching source; migration downgrades can drop data and are not an upgrade path. Release maintainers verify each version with an image-to-image upgrade check on a populated volume (see [releasing](releasing.md)).
+
+**Webhook payload 1.1 from 0.6.0 (breaking for strict receivers):** Webhook deliveries now send `schema_version` `"1.1"` with two new optional `feedback` fields, `conversation_id` and `source_event_id`. A receiver that validates against the 0.5.x schema, which accepts only `"1.0"` and no extra fields, rejects every delivery, and those deliveries retry and then fail. Before you upgrade, make the receiver accept `"1.1"` and the two fields, or validate with the new [payload schema](webhook-payload.schema.json), which accepts both versions.
 
 **Browser login change from 0.3.0:** An install with `ALLOWED_ORIGINS` empty previously refused every browser login. It now permits a valid administrator login from an HTTP loopback origin only when the browser origin exactly matches the request host and port. Set `ALLOWED_ORIGINS` explicitly if you need access through a proxy; an empty value still rejects public origins and a different local port. With it empty, the origin check stops other websites, not other hosts, so keep the port bound to `127.0.0.1`.
 

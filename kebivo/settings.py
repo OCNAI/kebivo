@@ -26,6 +26,19 @@ def _same_database(url_path: str, database_path: str) -> bool:
     return Path(url_path).resolve() == Path(database_path).resolve()
 
 
+def _is_loopback_host(hostname: str | None) -> bool:
+    try:
+        return ipaddress.ip_address(hostname or "").is_loopback
+    except ValueError:
+        return hostname in {"localhost", "localhost.localdomain"}
+
+
+PROXY_WARNING = (
+    "Login limits and rate limits see one address for every client. "
+    "Set TRUSTED_PROXY_IPS to your proxy's address."
+)
+
+
 class SettingsError(ValueError):
     """Raised when application configuration is missing or invalid."""
 
@@ -60,6 +73,17 @@ class Settings:
     delivery_log_retention_days: int = 30
     audit_retention_days: int = 90
     file_backed_keys_with_public_access: bool = False
+
+    @property
+    def proxy_warning(self) -> str | None:
+        """Warn when a public HTTPS origin implies a proxy that is not trusted."""
+        if self.trusted_proxy_ips:
+            return None
+        for origin in self.allowed_origins:
+            parsed = urlsplit(origin)
+            if parsed.scheme == "https" and not _is_loopback_host(parsed.hostname):
+                return PROXY_WARNING
+        return None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -171,11 +195,7 @@ class Settings:
             ):
                 raise SettingsError("ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins")
             if environment == "production" and parsed.scheme == "http":
-                try:
-                    is_loopback = bool(ipaddress.ip_address(parsed.hostname or "").is_loopback)
-                except ValueError:
-                    is_loopback = parsed.hostname in {"localhost", "localhost.localdomain"}
-                if not is_loopback:
+                if not _is_loopback_host(parsed.hostname):
                     raise SettingsError("Production ALLOWED_ORIGINS must use HTTPS except loopback")
 
         public_url = values.get("PUBLIC_URL", "").rstrip("/") or None

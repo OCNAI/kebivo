@@ -30,7 +30,7 @@ from kebivo.models import (
     ProcessingJob,
 )
 from kebivo.retention import due, preview, run
-from kebivo.settings import Settings, SettingsError
+from kebivo.settings import PROXY_WARNING, Settings, SettingsError
 from kebivo.tests.test_admin_groups import seeded
 from kebivo.tests.test_projects import ORIGIN, make_client, write_headers
 from kebivo.tests.test_tokens import issue_token
@@ -314,6 +314,10 @@ def test_dry_run_and_settings_disclose_no_secret(tmp_path: Path) -> None:
     payload = client.get("/api/v1/admin/settings").json()
     assert payload["version"] == "0.5.1"
     assert payload["retention"]["feedback_days"] == 180
+    assert payload["operations"]["proxy_warning"] == PROXY_WARNING
+    app.state.settings = replace(app.state.settings, trusted_proxy_ips=("172.17.0.1",))
+    payload = client.get("/api/v1/admin/settings").json()
+    assert payload["operations"]["proxy_warning"] is None
     assert "secret" not in json.dumps(payload).lower()
     assert "version" not in client.get("/health/live").text
     assert (
