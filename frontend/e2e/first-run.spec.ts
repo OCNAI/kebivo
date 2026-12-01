@@ -251,3 +251,34 @@ test('setup with sample data leads to a connected project; only a real report sh
   await context.close();
   await api.dispose();
 });
+
+test('connect panel receives a report sent outside the page while waiting', async ({ browser, baseURL, request }) => {
+  const { api, admin } = await loginApi(baseURL!);
+  const project = await admin.call<{ id: string }>('POST', '/projects', {
+    name: 'Polling acceptance', slug: `polling-${Date.now()}`,
+  });
+  const token = (await admin.call<{ token: string }>('POST', `/projects/${project.id}/tokens`, {
+    name: 'Polling acceptance token',
+  })).token;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  await page.goto('/');
+  const projectChoice = page.getByRole('button', { name: /Polling acceptance/ });
+  await expect(projectChoice).toBeVisible();
+  await projectChoice.click();
+  await expect(page.getByRole('heading', { name: 'Polling acceptance', level: 2 })).toBeVisible();
+  const status = page.locator('.first-report [role="status"]');
+  await expect(status).toContainText('Waiting for your first report.');
+
+  const response = await request.post(new URL('/api/v1/feedback', baseURL!).toString(), {
+    headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': `polling-${Date.now()}` },
+    data: { event_type: 'knowledge_gap', question: 'Does polling update the open panel?' },
+  });
+  expect(response.status(), await response.text()).toBe(202);
+  await expect(status).toContainText('Received 1 report', { timeout: 15_000 });
+
+  await context.close();
+  await api.dispose();
+});

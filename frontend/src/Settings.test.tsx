@@ -7,7 +7,7 @@ import { GeneralSettings } from './Settings';
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
 describe('P7 settings and integration',()=>{
   let host:HTMLDivElement; let root:Root; const originalFetch=globalThis.fetch;
-  afterEach(()=>{act(()=>root.unmount());host.remove();globalThis.fetch=originalFetch;vi.restoreAllMocks();});
+  afterEach(()=>{act(()=>root.unmount());host.remove();globalThis.fetch=originalFetch;vi.restoreAllMocks();vi.useRealTimers();});
   it('shows read-only retention settings, disabled classes, runs, operations and an export link',async()=>{
     host=document.createElement('div');document.body.append(host);root=createRoot(host);
     globalThis.fetch=vi.fn(async input=>{const path=String(input);if(path.endsWith('/admin/settings'))return new Response(JSON.stringify({version:'0.1.0',retention:{feedback_days:0,delivery_log_days:30,audit_days:90,next_run_at:'2026-10-22T02:10:00Z',last_runs:[{started_at:'2026-10-21T02:10:00Z',finished_at:'2026-10-21T02:11:00Z',status:'failed',counts:{feedback:0,delivery_attempts:4,audit_events:2},error_category:'database_busy'}]},operations:{mcp_enabled:true,feedback_rate_limit_per_token:120,feedback_rate_limit_per_ip:300,body_limit_bytes:65536,private_webhook_default:false,trusted_proxies_count:0}}));return new Response(JSON.stringify({items:[{id:'p1',name:'Support',slug:'support',archived_at:null}]}));}) as typeof fetch;
@@ -51,7 +51,58 @@ describe('P7 settings and integration',()=>{
     expect(host.querySelector('[role="status"]')?.textContent).toContain('Received 1 report, latest from token support-token');
     expect(host.querySelector('a[href="/inbox/groups/g-real"]')).not.toBeNull();
   });
+  it('rechecks while waiting and stops when the first report arrives',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    let calls=0;const fetch=vi.fn(async()=>new Response(JSON.stringify(calls++===0?{count:0,latest:null}:{count:1,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
+    expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Waiting for your first report.');expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Received 1 report');
+    await act(async()=>{await vi.advanceTimersByTimeAsync(15_000)});expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('stops polling when unmounted',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});expect(fetch).toHaveBeenCalledTimes(1);
+    act(()=>root.unmount());await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('stops polling when the page becomes hidden and does not resume',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    const visibility=Object.getOwnPropertyDescriptor(document,'visibilityState');Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});act(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});await act(async()=>{document.dispatchEvent(new Event('visibilitychange'));for(let i=0;i<6;i++)await Promise.resolve()});
+    expect(fetch).toHaveBeenCalledTimes(2);await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(2);
+    if(visibility)Object.defineProperty(document,'visibilityState',visibility);else Reflect.deleteProperty(document,'visibilityState');
+  });
+  it('stops polling after a recheck fails',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    let calls=0;const fetch=vi.fn(async()=>calls++===0?new Response(JSON.stringify({count:0,latest:null})):new Response('{}',{status:503}));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Could not check report status.');
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('times out a hung check, shows it is pending, and lets Check again retry',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    let calls=0;const fetch=vi.fn((_input:RequestInfo|URL,init?:RequestInit)=>calls++===0?Promise.resolve(new Response(JSON.stringify({count:0,latest:null}))):new Promise<Response>((_resolve,reject)=>init?.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')))));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(fetch).toHaveBeenCalledTimes(2);
+    const button=()=>host.querySelector<HTMLButtonElement>('.first-report button')!;
+    await act(async()=>{button().click()});expect(button().textContent).toBe('Checking…');expect(button().getAttribute('aria-busy')).toBe('true');expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});
+    expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Could not check report status.');expect(button().textContent).toBe('Check again');
+    await act(async()=>{button().click()});expect(fetch).toHaveBeenCalledTimes(3);
+  });
+  it('stops polling at the two-minute deadline',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(120_000)});expect(fetch).toHaveBeenCalledTimes(24);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(24);
+  });
   it('hides first-report status for sample and archived projects',async()=>{
+    vi.useFakeTimers();
     host=document.createElement('div');document.body.append(host);root=createRoot(host);
     const fetch=vi.fn(async()=>new Response('{}'));globalThis.fetch=fetch as typeof globalThis.fetch;
     await act(async()=>root.render(<ConnectPanel correctionsEnabled projectId="sample" isSample/>));
