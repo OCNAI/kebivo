@@ -3,6 +3,8 @@ import { apiRequest } from './api';
 import { claudeCommand, mcpConfig, restSnippets } from './integrationSnippets';
 
 type Props={correctionsEnabled:boolean;archived?:boolean;isSample?:boolean;projectId?:string};
+const REPORT_CHECK_INTERVAL_MS=5_000;
+const REPORT_CHECK_DEADLINE_MS=2*60_000;
 const fallbackOrigin='http://127.0.0.1:8000';
 function safeOrigin(){const value=window.location.origin;return /['\s]/.test(value)?fallbackOrigin:value;}
 function timeAgo(value:string){const seconds=Math.max(0,Math.floor((Date.now()-new Date(value).getTime())/1000));if(seconds<60)return 'less than a minute';const minutes=Math.floor(seconds/60);if(minutes<60)return `${minutes} minute${minutes===1?'':'s'}`;const hours=Math.floor(minutes/60);if(hours<24)return `${hours} hour${hours===1?'':'s'}`;const days=Math.floor(hours/24);return `${days} day${days===1?'':'s'}`}
@@ -11,8 +13,12 @@ export function ConnectPanel({correctionsEnabled,archived=false,isSample=false,p
   const [tab,setTab]=React.useState('cURL'),[kind,setKind]=React.useState<'knowledge_gap'|'knowledge_correction'>('knowledge_gap'),[notice,setNotice]=React.useState('');
   const [testState,setTestState]=React.useState<{loading:true}|{error:string}|{groupId:string;eventId:string}|null>(null);
   const [report,setReport]=React.useState<{count:number;latest:{received_at:string;token_name:string|null;group_id:string|null}|null}|null>(null),[reportError,setReportError]=React.useState(false);
-  const checkReport=React.useCallback(async()=>{if(!projectId||archived||isSample)return;try{setReport(await apiRequest(`projects/${encodeURIComponent(projectId)}/first-report`));setReportError(false)}catch{setReportError(true)}},[projectId,archived,isSample]);
+  const mounted=React.useRef(false),reportRequestInFlight=React.useRef(false);
+  React.useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
+  const checkReport=React.useCallback(async()=>{if(!projectId||archived||isSample||reportRequestInFlight.current)return;reportRequestInFlight.current=true;try{const nextReport=await apiRequest<{count:number;latest:{received_at:string;token_name:string|null;group_id:string|null}|null}>(`projects/${encodeURIComponent(projectId)}/first-report`);if(mounted.current){setReport(nextReport);setReportError(false)}}catch{if(mounted.current)setReportError(true)}finally{reportRequestInFlight.current=false}},[projectId,archived,isSample]);
   React.useEffect(()=>{void Promise.resolve().then(checkReport);const onFocus=()=>void checkReport();const onVisibility=()=>{if(document.visibilityState==='visible')void checkReport()};window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onVisibility);return()=>{window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onVisibility)}},[checkReport]);
+  const waitingForReport=Boolean(projectId&&!archived&&!isSample&&!reportError&&report?.count===0);
+  React.useEffect(()=>{if(!waitingForReport)return;let stopped=false;let interval=0;const stop=()=>{if(stopped)return;stopped=true;window.clearInterval(interval);window.clearTimeout(deadline)};const deadline=window.setTimeout(stop,REPORT_CHECK_DEADLINE_MS);interval=window.setInterval(()=>{if(document.visibilityState!=='hidden')void checkReport()},REPORT_CHECK_INTERVAL_MS);const onVisibility=()=>{if(document.visibilityState==='hidden')stop()};document.addEventListener('visibilitychange',onVisibility);return()=>{stop();document.removeEventListener('visibilitychange',onVisibility)}},[waitingForReport,checkReport]);
   const tabs=['JSON','cURL','Python','TypeScript','MCP'];
   const claude=claudeCommand(origin);
   const snippets:Record<string,string>={...restSnippets(origin,kind),MCP:mcpConfig(origin)};
