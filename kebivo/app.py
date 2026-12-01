@@ -174,6 +174,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logging.getLogger(__name__).warning(
                 "File-backed keys are in use with public access; see self-hosting key custody docs"
             )
+        if configured.proxy_warning:
+            logging.getLogger(__name__).warning(configured.proxy_warning)
         app.state.search_ready = _probe_fts5()
         tables = set(inspect(app.state.engine).get_table_names())
         if "admin_users" in tables:

@@ -72,6 +72,7 @@ def settings_payload(db: Session, settings: Settings) -> dict[str, Any]:
             "body_limit_bytes": MAX_FEEDBACK_BODY,
             "private_webhook_default": False,
             "trusted_proxies_count": len(settings.trusted_proxy_ips),
+            "proxy_warning": settings.proxy_warning,
         },
     }
 
