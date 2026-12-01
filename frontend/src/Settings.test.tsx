@@ -13,7 +13,14 @@ describe('P7 settings and integration',()=>{
     globalThis.fetch=vi.fn(async input=>{const path=String(input);if(path.endsWith('/admin/settings'))return new Response(JSON.stringify({version:'0.1.0',retention:{feedback_days:0,delivery_log_days:30,audit_days:90,next_run_at:'2026-10-22T02:10:00Z',last_runs:[{started_at:'2026-10-21T02:10:00Z',finished_at:'2026-10-21T02:11:00Z',status:'failed',counts:{feedback:0,delivery_attempts:4,audit_events:2},error_category:'database_busy'}]},operations:{mcp_enabled:true,feedback_rate_limit_per_token:120,feedback_rate_limit_per_ip:300,body_limit_bytes:65536,private_webhook_default:false,trusted_proxies_count:0}}));return new Response(JSON.stringify({items:[{id:'p1',name:'Support',slug:'support',archived_at:null}]}));}) as typeof fetch;
     await act(async()=>{root.render(<GeneralSettings navigate={()=>{}}/>);await new Promise(r=>setTimeout(r,25));});
     expect(host.textContent).toContain('Automatic deletion is off');expect(host.textContent).toContain('4 removed');expect(host.textContent).toContain('Cause: database_busy');
-    expect(host.querySelector('a[download]')?.getAttribute('href')).toBe('/api/v1/admin/projects/p1/export');expect(host.querySelectorAll('input,button[type="submit"]')).toHaveLength(0);
+    expect(host.querySelector('a[download]')?.getAttribute('href')).toBe('/api/v1/admin/projects/p1/export');expect(host.querySelectorAll('input,button[type="submit"]')).toHaveLength(0);expect(host.querySelector('.proxy-warning')).toBeNull();
+  });
+  it('shows the proxy warning from the server',async()=>{
+    host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    const warning="Login limits and rate limits see one address for every client. Set TRUSTED_PROXY_IPS to your proxy's address.";
+    globalThis.fetch=vi.fn(async input=>String(input).endsWith('/admin/settings')?new Response(JSON.stringify({version:'0.6.0',retention:{feedback_days:180,delivery_log_days:30,audit_days:90,next_run_at:null,last_runs:[]},operations:{mcp_enabled:true,feedback_rate_limit_per_token:120,feedback_rate_limit_per_ip:300,body_limit_bytes:131072,private_webhook_default:false,trusted_proxies_count:0,proxy_warning:warning}})):new Response(JSON.stringify({items:[]}))) as typeof fetch;
+    await act(async()=>{root.render(<GeneralSettings navigate={()=>{}}/>);await new Promise(r=>setTimeout(r,25));});
+    expect(host.querySelector('.proxy-warning[role="status"]')?.textContent).toContain(warning);
   });
   it('keeps user-entered project values out of snippets and never inserts a real token',()=>{
     host=document.createElement('div');document.body.append(host);root=createRoot(host);Object.defineProperty(window,'location',{configurable:true,value:{origin:'https://kebivo.example.org'}});

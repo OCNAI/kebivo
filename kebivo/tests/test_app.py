@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from kebivo.app import create_app
 from kebivo.models import Base
-from kebivo.settings import Settings, SettingsError
+from kebivo.settings import PROXY_WARNING, Settings, SettingsError
 
 
 def test_liveness_and_readiness(tmp_path: Path) -> None:
@@ -208,3 +208,38 @@ def test_overlong_path_serves_app_shell_without_error(
         long = client.get("/" + "a" * 5_000)
     assert long.status_code == 200 and long.text == root.text
     assert "Traceback" not in caplog.text and "File name too long" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("origins", "proxies", "warns"),
+    [
+        ("https://feedback.example.org", "", True),
+        ("http://127.0.0.1:8000,https://feedback.example.org", "", True),
+        ("https://feedback.example.org", "172.17.0.1", False),
+        ("https://localhost:8443,https://127.0.0.1", "", False),
+        ("http://127.0.0.1:8000", "", False),
+        ("", "", False),
+    ],
+)
+def test_proxy_warning(origins: str, proxies: str, warns: bool) -> None:
+    configured = Settings.from_env({"ALLOWED_ORIGINS": origins, "TRUSTED_PROXY_IPS": proxies})
+    assert configured.proxy_warning == (PROXY_WARNING if warns else None)
+
+
+def test_proxy_warning_logged_once_at_startup(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    configured = Settings(
+        "Kebivo",
+        "test",
+        None,
+        str(tmp_path / "app.db"),
+        allowed_origins=("https://feedback.example.org",),
+    )
+    with TestClient(create_app(configured)):
+        pass
+    assert caplog.text.count(PROXY_WARNING) == 1
+    caplog.clear()
+    with TestClient(create_app(Settings("Kebivo", "test", None, str(tmp_path / "b.db")))):
+        pass
+    assert PROXY_WARNING not in caplog.text
