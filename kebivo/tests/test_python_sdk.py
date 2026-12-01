@@ -107,7 +107,7 @@ def test_connection_retries_then_typed_error(monkeypatch: Any) -> None:
     keys: list[str] = []
     waits: list[float] = []
 
-    def fail(self: Any, data: bytes, key: str) -> None:
+    def fail(self: Any, method: str, url: str, data: bytes, key: str) -> None:
         keys.append(key)
         raise OSError("offline")
 
@@ -202,6 +202,63 @@ def test_sdk_against_real_app(tmp_path: Path) -> None:
         assert first["event_id"] == replay["event_id"]
         with app.state.session_factory() as db:
             assert db.scalar(select(func.count()).select_from(FeedbackEvent)) == 1
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+        admin.close()
+        app.state.engine.dispose()
+
+
+def test_list_open_gaps_against_real_app(tmp_path: Path, monkeypatch: Any) -> None:
+    admin, app = make_client(tmp_path / "gaps.db")
+    project = create_project(admin, "gaps")
+    writer = issue_token(admin, project["id"], "writer").json()["token"]
+    reader = issue_token(admin, project["id"], "reader", ["gaps:read"]).json()["token"]
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="critical", lifespan="on"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.03)
+        assert server.started
+        monkeypatch.setattr(time, "sleep", lambda _: pytest.fail("unexpected retry"))
+        base = f"http://127.0.0.1:{port}"
+        questions = ["Where is the VPN guide?", "How do I rotate keys?", "Who owns billing?"]
+        for question in questions:
+            sdk.Kebivo(base, writer).report_gap(question, tags=["docs"])
+        with pytest.raises(sdk.KebivoHTTPError) as caught:
+            sdk.Kebivo(base, writer).list_open_gaps()
+        assert caught.value.status_code == 403
+        assert caught.value.code == "scope_required"
+        assert caught.value.details == {"required_scope": "gaps:read"}
+        assert "lacks the gaps:read scope" in str(caught.value)
+
+        client = sdk.Kebivo(base, reader)
+        seen: list[str] = []
+        cursor = None
+        pages = 0
+        while True:
+            page = client.list_open_gaps(status="open", sort="last_seen", limit=1, cursor=cursor)
+            pages += 1
+            seen.extend(item["question"] for item in page["items"])
+            assert all(item["tags"] == ["docs"] for item in page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        assert pages == 3
+        assert seen == list(reversed(questions))
+        assert client.list_open_gaps(status=["resolved", "dismissed"]) == {
+            "items": [],
+            "next_cursor": None,
+        }
+        with pytest.raises(sdk.KebivoHTTPError) as invalid:
+            client.list_open_gaps(sort="newest")
+        assert invalid.value.status_code == 422
     finally:
         server.should_exit = True
         thread.join(timeout=5)

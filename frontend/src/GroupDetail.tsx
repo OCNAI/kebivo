@@ -38,6 +38,7 @@ type Delivery = {
 };
 type DeliveryPage = { items: Delivery[]; next_cursor: string | null };
 const statusLabels: Record<string, string> = { open: "Open", in_progress: "In progress", resolved: "Resolved", dismissed: "Dismissed" };
+const traceIds = [["conversation_id", "Conversation ID"], ["source_event_id", "Source event ID"]] as const;
 const statuses = ["open", "in_progress", "resolved", "dismissed"];
 const matchLabels: Record<string, string> = { initial: "Initial", exact: "Exact match", semantic: "Semantic match", manual_merge: "Merged", manual_split: "Split" };
 const stringify = (value: unknown) =>
@@ -193,6 +194,10 @@ export function GroupDetail({
       return false;
     }
   }
+  async function copyValue(value: string, label: string) {
+    try { await navigator.clipboard.writeText(value); setNotice(`${label} copied.`); }
+    catch { setNotice("Could not copy. Select the text and copy it manually."); }
+  }
   async function confirmAction() {
     if (!dialog || saving) return;
     setSaving(true);
@@ -259,6 +264,7 @@ export function GroupDetail({
         {Boolean(ev.system.token_name) && <div><dt>Token</dt><dd>{String(ev.system.token_name)}</dd></div>}
         <div><dt>Reported</dt><dd>{ev.system.received_at ? <time dateTime={ev.system.received_at}>{new Date(ev.system.received_at).toLocaleString()}</time> : "Time unavailable"}</dd></div>
         {Boolean(ev.agent_reported.agent_id) && <div><dt>Agent</dt><dd>{String(ev.agent_reported.agent_id)}</dd></div>}
+        {traceIds.map(([field, label]) => Boolean(ev.agent_reported[field]) && <div key={field}><dt>{label}</dt><dd className="trace-id"><code>{String(ev.agent_reported[field])}</code> <button type="button" className="text-button" aria-label={`Copy ${label.toLowerCase()} ${String(ev.agent_reported[field])}`} onClick={() => void copyValue(String(ev.agent_reported[field]), label)}>Copy</button></dd></div>)}
         {Boolean(ev.agent_reported.previous_answer) && <div><dt>Previous answer</dt><dd>{String(ev.agent_reported.previous_answer)}</dd></div>}
         {Boolean(ev.agent_reported.context) && <div><dt>Context</dt><dd>{String(ev.agent_reported.context)}</dd></div>}
         {ev.event_type === "knowledge_correction" && Boolean(ev.agent_reported.correction ?? ev.submitted_correction) && <div><dt>Submitted correction (unverified)</dt><dd>{stringify(ev.agent_reported.correction ?? ev.submitted_correction)}</dd></div>}
@@ -324,6 +330,40 @@ export function GroupDetail({
             <input id="resolve-change" ref={resolveChangeRef} value={change} maxLength={280} onChange={e => setChange(e.target.value)} placeholder="For example: added shipping countries to the FAQ" />
             <div className="action-row"><button className="primary-button" disabled={!change.trim()}>Save note</button><button type="button" className="quiet-button" onClick={() => { setAskChange(false); setChange(""); }}>Skip</button></div>
           </form>}
+        </section>
+        </aside><div className="group-detail-main">
+        <section aria-labelledby="occurrences-title">
+          <h2 id="occurrences-title">Occurrences</h2>
+          <p className="subtle">The representative occurrence supplies the text used as this group’s title.</p>
+          {clusters.map((copies) => {
+            const key = sameText(copies[0]);
+            const first = copies.find((ev) => ev.id === group.representative.event_id) ?? copies[0];
+            const rest = copies.filter((ev) => ev !== first);
+            const selectedInCluster = selectedEvents.filter((id) => copies.some((ev) => ev.id === id)).length;
+            const open = shownCopies[key] ?? rest.some((ev) => ev.id === highlight);
+            const latest = copies.reduce((last, ev) => (ev.system.received_at > last ? ev.system.received_at : last), "");
+            return (
+              <React.Fragment key={first.id}>
+                {occurrence(first, rest.length > 0 && (
+                  <p className="identical-reports">
+                    {rest.length} more loaded {rest.length === 1 ? "report" : "reports"} with identical text
+                    {latest && <>, last <time dateTime={latest} title={exactDate(latest)}>{relativeDate(latest)}</time></>}
+                    {selectedInCluster > 0 && <span>{selectedInCluster} selected for split</span>}
+                    <button type="button" className="text-button" aria-describedby={copies.length >= group.occurrence_count ? `select-all-hint-${first.id}` : "split-hint"} disabled={copies.length >= group.occurrence_count} onClick={() => { setMoreActions(true); setSelectedEvents(current => [...new Set([...current, ...copies.map(ev => ev.id)])]); }}>Select all {copies.length} for split</button>
+                    {copies.length >= group.occurrence_count && <span className="subtle" id={`select-all-hint-${first.id}`}>Keep at least one occurrence in this group.</span>}
+                    <button type="button" className="text-button" aria-expanded={open} onClick={() => setShownCopies((current) => ({ ...current, [key]: !open }))}>
+                      {open ? "Hide identical reports" : `Show all ${copies.length} loaded`}
+                    </button>
+                    {more && <span>More occurrences may follow.</span>}
+                  </p>
+                ))}
+                {open && rest.map((ev) => occurrence(ev))}
+              </React.Fragment>
+            );
+          })}
+          {!events.length && <p>No occurrences found.</p>}
+        </section>
+        </div><div className="group-detail-curation"><div className="panel">
           <section aria-labelledby="admin-notes-title">
           <h3 id="admin-notes-title">Administrator notes</h3>
           <form
@@ -404,39 +444,7 @@ export function GroupDetail({
             <p className="inline-note" id="split-hint">{!selectedEvents.length ? "Select an occurrence to enable splitting." : selectedEvents.length >= group.occurrence_count ? "Keep at least one occurrence in this group." : "Selected occurrences will move to a new group."}</p>
             <section aria-labelledby="similar-title"><h3 id="similar-title">Similar groups</h3><button className="quiet-button" onClick={async () => { try { const r = await apiRequest<{items:{group_id:string;question_excerpt:string;score:number}[]}>(`admin/groups/${groupId}/similar`); setSimilar(r.items); } catch(err) { setError(err instanceof Error ? err.message : 'Could not load similar groups.'); } }}>Find similar groups</button>{similar && (similar.length ? <ul>{similar.map(item => <li key={item.group_id}>{item.question_excerpt} <button className="text-button" onClick={e => openDialog('merge', e.currentTarget, undefined, [item.group_id])}>Merge this group</button></li>)}</ul> : <p className="subtle">No similar groups found.</p>)}</section>
           </details>
-        </section>
-        </aside><div className="group-detail-main">
-        <section aria-labelledby="occurrences-title">
-          <h2 id="occurrences-title">Occurrences</h2>
-          <p className="subtle">The representative occurrence supplies the text used as this group’s title.</p>
-          {clusters.map((copies) => {
-            const key = sameText(copies[0]);
-            const first = copies.find((ev) => ev.id === group.representative.event_id) ?? copies[0];
-            const rest = copies.filter((ev) => ev !== first);
-            const selectedInCluster = selectedEvents.filter((id) => copies.some((ev) => ev.id === id)).length;
-            const open = shownCopies[key] ?? rest.some((ev) => ev.id === highlight);
-            const latest = copies.reduce((last, ev) => (ev.system.received_at > last ? ev.system.received_at : last), "");
-            return (
-              <React.Fragment key={first.id}>
-                {occurrence(first, rest.length > 0 && (
-                  <p className="identical-reports">
-                    {rest.length} more loaded {rest.length === 1 ? "report" : "reports"} with identical text
-                    {latest && <>, last <time dateTime={latest} title={exactDate(latest)}>{relativeDate(latest)}</time></>}
-                    {selectedInCluster > 0 && <span>{selectedInCluster} selected for split</span>}
-                    <button type="button" className="text-button" aria-describedby={copies.length >= group.occurrence_count ? `select-all-hint-${first.id}` : "split-hint"} disabled={copies.length >= group.occurrence_count} onClick={() => { setMoreActions(true); setSelectedEvents(current => [...new Set([...current, ...copies.map(ev => ev.id)])]); }}>Select all {copies.length} for split</button>
-                    {copies.length >= group.occurrence_count && <span className="subtle" id={`select-all-hint-${first.id}`}>Keep at least one occurrence in this group.</span>}
-                    <button type="button" className="text-button" aria-expanded={open} onClick={() => setShownCopies((current) => ({ ...current, [key]: !open }))}>
-                      {open ? "Hide identical reports" : `Show all ${copies.length} loaded`}
-                    </button>
-                    {more && <span>More occurrences may follow.</span>}
-                  </p>
-                ))}
-                {open && rest.map((ev) => occurrence(ev))}
-              </React.Fragment>
-            );
-          })}
-          {!events.length && <p>No occurrences found.</p>}
-        </section>
+        </div>
         </div></div>
         {more && <div className="group-detail-main"><button className="quiet-button" onClick={async () => {
           try {

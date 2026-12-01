@@ -23,6 +23,8 @@ try {
 
 `submit_correction(question, correction, options)` submits an unverified correction and accepts `source_reference`. Both methods accept `tags`, `previous_answer`, `context`, `agent_id`, `conversation_id`, `source_event_id`, `user_reference`, `metadata`, and `idempotency_key`. The options use the REST field names. They return the accepted response (`event_id`, `status`, `processing_status`). Corrections need `feedback:correction` scope and an enabled corrections policy.
 
+`list_open_gaps({ status, sort, limit, cursor })` resolves to one page of the project's knowledge gaps, `{ items, next_cursor }`. It needs a separate token with only the `gaps:read` scope; pass `next_cursor` back as `cursor` with the same filters to read the next page. See [read open gaps](../../docs/rest-api.md#read-open-gaps).
+
 Each call generates one idempotency key unless supplied. The client reuses the key and body across up to four attempts, retrying 429, 5xx, and connection failures with 1, 2, and 4 second backoff. It waits at least `Retry-After`, capped at 60 seconds. Other 4xx and redirects fail immediately; redirects cannot forward the token. The timeout is in seconds per attempt and defaults to 10.
 
 `KebivoHTTPError` exposes `status_code`, `code`, `details`, and `request_id`. `KebivoConnectionError` means the last attempt failed without a complete response. That includes a timeout while reading a 2xx body, so the server may already have accepted the event; retrying with the same `idempotency_key` is safe and returns the original event. Both inherit `KebivoError`. Catch errors at your application boundary so feedback failure does not interrupt the user's answer. Keep project tokens on the server; never embed them in browser code.

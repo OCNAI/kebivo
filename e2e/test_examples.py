@@ -2,6 +2,8 @@
 
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -15,7 +17,7 @@ from conftest import APP, Admin, mcp_session, record_content, run, unique
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
 SNIPPETS = ROOT / "frontend" / "src" / "integrationSnippets.ts"
-SAMPLE_QUESTION = "How do I reset my corporate VPN?"
+SAMPLE_QUESTION = "Do you ship to Mexico?"
 
 
 def _run(command: list[str], token: str, url: str = APP, **env: str) -> dict[str, Any]:
@@ -71,8 +73,15 @@ class _FlakyHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.keys.append(self.headers.get("Idempotency-Key", ""))
-        if len(self.server.keys) < 3:
-            body, status = b"{}", 503 if len(self.server.keys) == 1 else 429
+        if len(self.server.keys) == 1:
+            # Reset the connection, as a restarting container does.
+            linger = struct.pack("ii", 1, 0)
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+            self.connection.close()
+            self.close_connection = True
+            return
+        if len(self.server.keys) < 4:
+            body, status = b"{}", 503 if len(self.server.keys) == 2 else 429
         else:
             body, status = b'{"event_id":"retried","status":"accepted"}', 202
         self.send_response(status)
@@ -86,7 +95,7 @@ class _FlakyHandler(BaseHTTPRequestHandler):
         return
 
 
-def test_rest_examples_retry_429_and_5xx_with_the_same_key() -> None:
+def test_rest_examples_retry_resets_429_and_5xx_with_the_same_key() -> None:
     for name, command in REST_EXAMPLES.items():
         server = _Flaky()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -95,7 +104,7 @@ def test_rest_examples_retry_429_and_5xx_with_the_same_key() -> None:
             args = [*command, "retry question"]
             result = _run(args, "not-a-real-token", url)
             assert result["event_id"] == "retried", name
-            assert len(server.keys) == 3 and len(set(server.keys)) == 1 and server.keys[0], name
+            assert len(server.keys) == 4 and len(set(server.keys)) == 1 and server.keys[0], name
         finally:
             server.shutdown()
 

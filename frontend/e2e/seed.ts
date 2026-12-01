@@ -87,7 +87,9 @@ export async function seed(baseURL: string): Promise<Seeded> {
   await send(supportToken, 'Which browser versions are supported?', ['it']);
 
   // HR Helpdesk: one question that the local model reports as the same issue (a semantic match).
-  await send(hrToken, 'How many vacation days do I get each year?', ['leave'], 3);
+  // The first report, which becomes the group title, carries trace IDs so the group page shows them.
+  await submitGap(bare, hrToken, 'How many vacation days do I get each year?', ['leave'], { conversation_id: 'conv_hr_vacation_42', source_event_id: 'msg_9001' });
+  await send(hrToken, 'How many vacation days do I get each year?', ['leave'], 2);
   await setLlmScenario(bare, 'valid');
   await send(hrToken, 'What is my annual leave allowance?', ['leave']);
   await setLlmScenario(bare, 'no_match');
