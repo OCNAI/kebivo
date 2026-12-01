@@ -10,7 +10,7 @@ before(async () => {
   server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    handler(request, response, JSON.parse(body));
+    handler(request, response, body ? JSON.parse(body) : null);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${server.address().port}`;
@@ -179,4 +179,67 @@ test("connection failures exhaust into a typed error", async () => {
     });
   });
   await assert.rejects(new Kebivo(`http://127.0.0.1:${unused}`, "secret", { timeout: 0.1 }).report_gap("Q"), KebivoConnectionError);
+});
+
+test("list_open_gaps reads pages by cursor and passes filters through", async () => {
+  const seen = [];
+  handler = (request, response, body) => {
+    const query = new URL(request.url, url).searchParams;
+    seen.push({ method: request.method, path: new URL(request.url, url).pathname, query, headers: request.headers, body });
+    const first = !query.has("cursor");
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({
+      items: [{ id: first ? "g1" : "g2", question: "Q", occurrence_count: 1, first_seen_at: "t", last_seen_at: "t", tags: [], status: "open" }],
+      next_cursor: first ? "next+/=" : null,
+    }));
+  };
+  const client = new Kebivo(url, "reader");
+  const filters = { status: ["open", "in_progress"], sort: "last_seen", limit: 1 };
+  const ids = [];
+  let cursor;
+  do {
+    const page = await client.list_open_gaps({ ...filters, cursor });
+    ids.push(...page.items.map((item) => item.id));
+    cursor = page.next_cursor;
+  } while (cursor);
+  assert.deepEqual(ids, ["g1", "g2"]);
+  assert.equal(seen.length, 2);
+  for (const request of seen) {
+    assert.equal(request.method, "GET");
+    assert.equal(request.path, "/api/v1/groups");
+    assert.equal(request.headers.authorization, "Bearer reader");
+    assert.equal(request.headers["idempotency-key"], undefined);
+    assert.equal(request.body, null);
+    assert.deepEqual(request.query.getAll("status"), ["open", "in_progress"]);
+    assert.equal(request.query.get("sort"), "last_seen");
+    assert.equal(request.query.get("limit"), "1");
+  }
+  assert.equal(seen[0].query.has("cursor"), false);
+  assert.equal(seen[1].query.get("cursor"), "next+/=");
+  await client.list_open_gaps({ status: "resolved" });
+  assert.equal(seen[2].query.toString(), "status=resolved");
+  await client.list_open_gaps();
+  assert.equal(seen[3].query.toString(), "");
+});
+
+test("list_open_gaps without gaps:read scope fails with the server's explanation", async () => {
+  let calls = 0;
+  handler = (_request, response) => {
+    calls++;
+    response.writeHead(403, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: {
+      code: "scope_required",
+      message: "This project token lacks the gaps:read scope; create a new token with that scope on the Projects page.",
+      details: { required_scope: "gaps:read" },
+    } }));
+  };
+  await assert.rejects(new Kebivo(url, "writer").list_open_gaps(), (error) => {
+    assert.ok(error instanceof KebivoHTTPError);
+    assert.equal(error.status_code, 403);
+    assert.equal(error.code, "scope_required");
+    assert.deepEqual(error.details, { required_scope: "gaps:read" });
+    assert.match(error.message, /gaps:read/);
+    return true;
+  });
+  assert.equal(calls, 1);
 });

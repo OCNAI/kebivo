@@ -52,6 +52,7 @@ export class Kebivo {
       console.warn("Kebivo SDK is using http:// for a non-loopback host; use https:// to protect the project token.");
     }
     this.url = `${url.replace(/\/+$/, "")}/api/v1/feedback`;
+    this.groups_url = `${url.replace(/\/+$/, "")}/api/v1/groups`;
     this.token = token;
     this.timeout = timeout;
   }
@@ -62,6 +63,17 @@ export class Kebivo {
 
   submit_correction(question, correction, options = {}) {
     return this._submit("knowledge_correction", question, { ...options, correction });
+  }
+
+  /** One page of knowledge gaps; needs a token with gaps:read scope. */
+  list_open_gaps({ status, sort, limit, cursor } = {}) {
+    const query = new URLSearchParams();
+    for (const item of status == null ? [] : [status].flat()) query.append("status", item);
+    if (sort != null) query.set("sort", sort);
+    if (limit != null) query.set("limit", String(limit));
+    if (cursor != null) query.set("cursor", cursor);
+    const search = String(query) ? `?${query}` : "";
+    return this._send(`${this.groups_url}${search}`, { method: "GET", headers: { Authorization: `Bearer ${this.token}` } });
   }
 
   async _submit(event_type, question, options) {
@@ -79,11 +91,15 @@ export class Kebivo {
       "Content-Type": "application/json",
       "Idempotency-Key": idempotency_key ?? crypto.randomUUID(),
     };
+    return this._send(this.url, { method: "POST", headers, body });
+  }
+
+  async _send(url, init) {
     for (let attempt = 0; attempt < 4; attempt++) {
       let response;
       try {
-        response = await fetch(this.url, {
-          method: "POST", headers, body, redirect: "manual",
+        response = await fetch(url, {
+          ...init, redirect: "manual",
           signal: AbortSignal.timeout(this.timeout * 1000),
         });
         if (response.ok) {

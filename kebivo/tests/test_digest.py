@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from kebivo import digest
 from kebivo.db import make_engine
 from kebivo.destinations import base
+from kebivo.destinations import routes as destination_routes
 from kebivo.destinations.base import REGISTRY, DeliveryResult
 from kebivo.destinations.smtp import _mail
 from kebivo.feedback.groups import associate, create_initial_group
@@ -30,11 +31,18 @@ from kebivo.models import (
     RoutingMatch,
     RoutingRule,
     RoutingRuleDestination,
-    now_utc,
 )
 from kebivo.settings import Settings
 from kebivo.tests.test_projects import make_client, write_headers
 from kebivo.worker.runner import Worker
+
+FIXED_NOW = datetime(2026, 11, 23, 10, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def fixed_digest_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(digest, "now_utc", lambda: FIXED_NOW)
+    monkeypatch.setattr(destination_routes, "now_utc", lambda: FIXED_NOW)
 
 
 def test_latest_slot_is_the_most_recent_weekday_hour() -> None:
@@ -69,7 +77,7 @@ class World:
         self.settings = replace(
             Settings("test", "test", None, str(path)), public_url="https://kebivo.example"
         )
-        self.slot = digest.latest_slot(now_utc(), 0, 9)
+        self.slot = digest.latest_slot(FIXED_NOW, 0, 9)
         with self.factory() as db:
             self.destination = Destination(
                 name="Digest",
@@ -394,7 +402,7 @@ def test_destination_api_schedules_digest(tmp_path: Path) -> None:
         assert destination is not None
         assert destination.digest_checked_through is not None
         assert destination.digest_checked_through.replace(tzinfo=None) == digest.latest_slot(
-            now_utc(), 4, 16
+            FIXED_NOW, 4, 16
         )
     for patch, field in (
         ({"digest_hour": 24}, "digest_hour"),

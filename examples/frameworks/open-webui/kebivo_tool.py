@@ -6,6 +6,7 @@ license: Apache-2.0
 """
 
 import asyncio
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -60,6 +61,6 @@ class Tools:
                 result = json.load(response)
         except urllib.error.HTTPError as error:
             return f"The report was not recorded (Kebivo answered HTTP {error.code})."
-        except (urllib.error.URLError, TimeoutError):
+        except (OSError, http.client.HTTPException):
             return "The report was not recorded (Kebivo is unreachable)."
         return f"The knowledge gap was reported (event {result['event_id']})."

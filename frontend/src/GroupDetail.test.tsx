@@ -232,6 +232,34 @@ describe("group detail safety and sections", () => {
     expect(requests.filter(request => request.url.endsWith("/admin/groups/g1/events"))).toHaveLength(2);
   });
 
+  it("shows copyable trace IDs only when sent, never the user reference, and puts status before occurrences before notes", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    globalThis.fetch = vi.fn(async input => {
+      const url = String(input);
+      if (url.endsWith("/admin/groups/g1/events")) return new Response(JSON.stringify({ items: [
+        { id: "e1", event_type: "knowledge_gap", agent_reported: { question: "With IDs", conversation_id: "conv_42", source_event_id: "msg_7", user_reference: "user-canary" }, system: {}, tags: [] },
+        { id: "e2", event_type: "knowledge_gap", agent_reported: { question: "Without IDs", conversation_id: null, source_event_id: "" }, system: {}, tags: [] },
+      ], next_cursor: null }));
+      if (url.endsWith("/admin/groups/g1/history")) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes("/deliveries?group_id=")) return new Response(JSON.stringify({ items: [] }));
+      return new Response(JSON.stringify({ id: "g1", status: "open", occurrence_count: 2, representative: { event_id: "e1", question: "With IDs" }, project: { id: "p1", name: "Support" }, event_type: "knowledge_gap", notes: [], tags: [] }));
+    }) as typeof fetch;
+    await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await new Promise(resolve => setTimeout(resolve, 0)); });
+    const withIds = container.querySelector("#event-e1")!;
+    expect([...withIds.querySelectorAll(".trace-id code")].map(code => code.textContent)).toEqual(["conv_42", "msg_7"]);
+    expect(container.querySelector("#event-e2 .trace-id")).toBeNull();
+    expect(container.querySelector("#event-e2")!.textContent).not.toContain("Conversation ID");
+    expect(container.textContent).not.toContain("user-canary");
+    const copy = withIds.querySelector<HTMLButtonElement>('[aria-label="Copy conversation id conv_42"]')!;
+    await act(async () => { copy.click(); await Promise.resolve(); });
+    expect(writeText).toHaveBeenCalledWith("conv_42");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Conversation ID copied.");
+    const order = ["Status", "Occurrences", "Administrator notes"].map(name => [...container.querySelectorAll("legend, h2, h3")].find(node => node.textContent === name)!);
+    expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("explains why select all is disabled when a cluster contains the whole group", async () => {
     globalThis.fetch = vi.fn(async input => {
       const url = String(input);

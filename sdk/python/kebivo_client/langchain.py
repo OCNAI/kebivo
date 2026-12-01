@@ -1,10 +1,12 @@
-"""Report empty LangChain retrievals as Kebivo knowledge gaps."""
+"""Report empty or weak LangChain retrievals as Kebivo knowledge gaps."""
 
 from __future__ import annotations
 
 import atexit
 import logging
-from collections.abc import Sequence
+import math
+from collections.abc import Callable, Sequence
+from numbers import Real
 from queue import Full, Queue
 from threading import Condition, Lock, Thread
 from typing import Any
@@ -17,16 +19,57 @@ from . import Kebivo
 
 logger = logging.getLogger(__name__)
 
+GapPredicate = Callable[[Sequence[Document]], bool]
+
+
+def _no_documents(documents: Sequence[Document]) -> bool:
+    return not documents
+
+
+def min_score(threshold: float, key: str = "score") -> GapPredicate:
+    """Treat a retrieval as a gap when every document's ``metadata[key]`` is below threshold.
+
+    An empty result is a gap. Any real number counts as a score, including NumPy
+    scalars such as FAISS's ``float32``. A document with no finite numeric score is
+    never weak, so a retriever that does not record scores never reports through
+    this predicate.
+    """
+    if isinstance(threshold, bool) or not isinstance(threshold, Real):
+        raise TypeError("threshold must be a number")
+    if not math.isfinite(threshold):
+        raise ValueError("threshold must be finite")
+
+    def is_gap(documents: Sequence[Document]) -> bool:
+        for document in documents:
+            score = document.metadata.get(key)
+            if (
+                isinstance(score, bool)
+                or not isinstance(score, Real)
+                or not math.isfinite(score)
+                or score >= threshold
+            ):
+                return False
+        return True
+
+    return is_gap
+
 
 class KebivoCallbackHandler(BaseCallbackHandler):
-    """Report a gap when a retriever returns no documents.
+    """Report a gap when ``is_gap(documents)`` is true; by default, when none are returned.
 
     Reports are sent by one background worker so client retries never delay retrieval.
     """
 
-    def __init__(self, client: Kebivo, project_tags: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        client: Kebivo,
+        project_tags: list[str] | None = None,
+        *,
+        is_gap: GapPredicate | None = None,
+    ) -> None:
         self.client = client
         self.project_tags = project_tags
+        self.is_gap = is_gap or _no_documents
         self._queries: dict[UUID, str] = {}
         self._lock = Lock()
         self._queue: Queue[str] = Queue(maxsize=100)
@@ -50,7 +93,7 @@ class KebivoCallbackHandler(BaseCallbackHandler):
         try:
             with self._lock:
                 query = self._queries.pop(run_id, None)
-            if not documents and query:
+            if query and self.is_gap(documents):
                 with self._idle:
                     try:
                         self._queue.put_nowait(query)

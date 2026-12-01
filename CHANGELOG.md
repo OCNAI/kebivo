@@ -2,7 +2,32 @@
 
 ## Unreleased
 
+- Each occurrence on the group page shows its conversation ID and source event ID, with a button to copy each one. Fields that were not sent are left out.
+- **Webhook payload is now 1.1: receivers validating strictly against the 1.0 schema must update.** Until they do, they will reject deliveries, which then fail and retry. Use the new [payload schema](docs/webhook-payload.schema.json), which accepts both `1.0` and `1.1`, or allow the two new optional fields under `feedback`.
+- Webhook `feedback` now carries `conversation_id` and `source_event_id` as sent with the report, or `null`, so a receiver can link back to the conversation. Nothing else in the payload changes, and `user_reference` is still never sent.
+- **Possible duplicates** in the inbox no longer pairs a real group with a sample-data group that asks the same question.
+- On a phone, the group page shows Status, then Occurrences, then notes and tags. The desktop layout is unchanged.
+- The LangChain `KebivoCallbackHandler` can report weak retrievals, not only empty ones. Pass `is_gap=min_score(0.5)` to report when every returned document's `metadata["score"]` is below 0.5; documents with no score never count as weak, and NumPy scores such as FAISS's count like Python numbers. The default is unchanged. The docs now say plainly that a default `vectorstore.as_retriever()` never reports, and show the two setups that do. See [LangChain and LangGraph](docs/rest-api.md#langchain-and-langgraph).
+- The Python and TypeScript SDKs have `list_open_gaps()`, which reads one page of open gaps with a `gaps:read` token and takes the endpoint's `status`, `sort`, `limit` and `cursor` parameters.
+- The Python SDK README explains that the client is synchronous and shows how async apps call it with `asyncio.to_thread`.
+
+## 0.5.1 — 2026-11-28
+
+Safer upgrades: migrations are all or nothing, the container saves a copy before it migrates, and only one Kebivo can use a data volume at a time.
+
+- Upgrades can no longer leave a half-migrated database. All pending migrations now run in one transaction, so a failed migration leaves the database at its previous version and the previous image still starts on it. Before migrating, the container saves a checked copy to `/data/pre-upgrade-<old revision>.sqlite3`, keeps only the latest one, and does not migrate if the copy fails. The copy does not replace your own backups. See [upgrades](docs/self-hosting.md#upgrades).
+- Only one Kebivo can use a data volume at a time. A second container on the same volume exits with `Another Kebivo is already using /data; stop it first` instead of taking over the first one's deliveries.
+- Database, WAL, backup and lock files in `/data` are now readable only by the container user (mode 0600). Existing database files are changed to 0600 on start. If something on the host reads the volume as another non-root user, give it access again.
+- Startup prints each migration log line once instead of twice.
+- The app, migrations, backup and lock now always use the same database file. Before, setting `DATABASE_PATH` could leave the app on a file the migrations never touched. If `DATABASE_PATH` and `DATABASE_URL` name different files, startup stops with `DATABASE_PATH and DATABASE_URL name different files; set only DATABASE_URL`. The image sets `DATABASE_URL`, so to move the database in the container, change `DATABASE_URL`. `DATABASE_PATH` on its own only applies where `DATABASE_URL` is unset.
+- Each release image is started on `linux/amd64` and `linux/arm64` before it is published as `latest`, and `latest` only moves to the highest release. docs.kebivo.com serves `/.well-known/security.txt`.
 - Scope errors now include `details.required_scope` and tell you to create a new token with that scope; the example MCP client gives one-line token and connection errors without a traceback.
+- On the group page, a disabled **Select all for split** button now says why: at least one occurrence has to stay in the group.
+- The image now installs Debian security updates when it is built, so it no longer waits for the base image to pick them up. This fixes CVE-2026-124851 in `libzstd1`.
+
+### Upgrade
+
+Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). 0.5.1 adds no migration: the latest is still `0019`, so a 0.5.0 image still starts on the database if you roll back, and an upgrade from 0.5.0 makes no pre-upgrade copy. From 0.4.0 or older, the first start saves `/data/pre-upgrade-<old revision>.sqlite3` before it migrates. Stop the old container before you start the new one; a second container on the same volume exits. Files in `/data` become mode 0600 on start. Pull `ghcr.io/ocnai/kebivo:0.5.1` (or `git pull` and rebuild) and check `/health/ready`.
 
 ## 0.5.0 — 2026-11-27
 

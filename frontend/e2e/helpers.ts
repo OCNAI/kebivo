@@ -32,10 +32,10 @@ export async function setLlmScenario(request: APIRequestContext, scenario: strin
 }
 
 /** Submits a knowledge gap through the public REST endpoint, as an integration would. */
-export async function submitGap(request: APIRequestContext, token: string, question: string, tags: string[]) {
+export async function submitGap(request: APIRequestContext, token: string, question: string, tags: string[], extra: Record<string, string> = {}) {
   const response = await request.post('/api/v1/feedback', {
     headers: { Authorization: `Bearer ${token}` },
-    data: { event_type: 'knowledge_gap', question, tags },
+    data: { event_type: 'knowledge_gap', question, tags, ...extra },
   });
   expect(response.status(), await response.text()).toBe(202);
 }
