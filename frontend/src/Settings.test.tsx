@@ -83,6 +83,17 @@ describe('P7 settings and integration',()=>{
     await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Could not check report status.');
     await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(2);
   });
+  it('times out a hung check, shows it is pending, and lets Check again retry',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    let calls=0;const fetch=vi.fn((_input:RequestInfo|URL,init?:RequestInit)=>calls++===0?Promise.resolve(new Response(JSON.stringify({count:0,latest:null}))):new Promise<Response>((_resolve,reject)=>init?.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')))));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(fetch).toHaveBeenCalledTimes(2);
+    const button=()=>host.querySelector<HTMLButtonElement>('.first-report button')!;
+    await act(async()=>{button().click()});expect(button().textContent).toBe('Checking…');expect(button().getAttribute('aria-busy')).toBe('true');expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});
+    expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Could not check report status.');expect(button().textContent).toBe('Check again');
+    await act(async()=>{button().click()});expect(fetch).toHaveBeenCalledTimes(3);
+  });
   it('stops polling at the two-minute deadline',async()=>{
     vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
     const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
