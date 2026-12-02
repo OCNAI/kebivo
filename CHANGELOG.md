@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After you create a project, its **Connect an application** panel says **Waiting for your first report.** It checks again every few seconds for two minutes, or when you press **Check again**. When your app's first real report arrives it switches to **Received 1 report**, with the token that sent the latest one and a link to it. Test events don't count. The Connect snippets now send a fuller example report.
 - Each occurrence on the group page shows its conversation ID and source event ID, with a button to copy each one. Fields that were not sent are left out.
 - **Breaking for strict receivers: webhook payload is now 1.1.** A receiver validating against the 0.5.x schema (`"const": "1.0"`, no extra fields) rejects every delivery, and those deliveries retry and then fail. Before upgrading, accept `"1.1"` and the two optional `feedback` fields below, or validate with the new [payload schema](docs/webhook-payload.schema.json), which accepts both `1.0` and `1.1`. This is why the next release is 0.6.0. See [upgrades](docs/self-hosting.md#upgrades).
 - Webhook `feedback` now carries `conversation_id` and `source_event_id` as sent with the report, or `null`, so a receiver can link back to the conversation. Nothing else in the payload changes, and `user_reference` is still never sent.
