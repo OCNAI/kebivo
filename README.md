@@ -9,7 +9,7 @@
 
 For developers who built their own support or docs chatbot. Your app reports each question the bot couldn't answer, over REST or MCP. Kebivo groups the repeats and routes them to you or your team, so you can fix your docs. It runs in one container on your own server, with no signup.
 
-![Demo: a customer asks your shop's AI support chatbot, "Do you ship to Canada?" The bot cannot answer. Your app reports the question to Kebivo over MCP; a configured webhook route delivers it. A second report joins one inbox group with 2 occurrences. Product frames use sample data from a real Kebivo container.](docs/assets/demo.gif)
+![Demo: a customer asks a shop's support chatbot, "Do you ship to Canada?" The bot can't answer. The shop's app reports the question to Kebivo's REST API with POST /api/v1/feedback and gets 202 accepted; MCP works too. Seven repeats join one inbox entry, a tag rule routes it to the store team's signed webhook, and the shop owner updates the shipping page and marks the question resolved. The inbox frame is a real Kebivo inbox with sample data.](docs/assets/demo.gif)
 
 [![CI](https://github.com/OCNAI/kebivo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OCNAI/kebivo/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
