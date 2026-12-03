@@ -65,22 +65,31 @@ describe('P7 settings and integration',()=>{
     await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});expect(fetch).toHaveBeenCalledTimes(1);
     act(()=>root.unmount());await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(1);
   });
-  it('stops polling when the page becomes hidden and does not resume',async()=>{
+  it('makes no requests while hidden and restarts the two-minute window when visible',async()=>{
     vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
-    const visibility=Object.getOwnPropertyDescriptor(document,'visibilityState');Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
+    let visibility='visible';vi.spyOn(document,'visibilityState','get').mockImplementation(()=>visibility as DocumentVisibilityState);
+    const setVisibility=async(value:string)=>{visibility=value;await act(async()=>{document.dispatchEvent(new Event('visibilitychange'));for(let i=0;i<6;i++)await Promise.resolve()})};
+    const status=()=>host.querySelector('.first-report [role="status"]')?.textContent;
     const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
     await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
-    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});act(()=>document.dispatchEvent(new Event('visibilitychange')));
-    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(1);
-    Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});await act(async()=>{document.dispatchEvent(new Event('visibilitychange'));for(let i=0;i<6;i++)await Promise.resolve()});
-    expect(fetch).toHaveBeenCalledTimes(2);await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(2);
-    if(visibility)Object.defineProperty(document,'visibilityState',visibility);else Reflect.deleteProperty(document,'visibilityState');
+    await setVisibility('hidden');await act(async()=>{window.dispatchEvent(new Event('focus'));await vi.advanceTimersByTimeAsync(300_000)});expect(fetch).toHaveBeenCalledTimes(1);
+    await setVisibility('visible');expect(fetch).toHaveBeenCalledTimes(2);expect(status()).toBe('Waiting for your first report.');
+    await act(async()=>{await vi.advanceTimersByTimeAsync(119_000)});expect(fetch).toHaveBeenCalledTimes(25);expect(status()).toBe('Waiting for your first report.');
+    await act(async()=>{await vi.advanceTimersByTimeAsync(20_000)});expect(fetch).toHaveBeenCalledTimes(25);expect(status()).toContain('Kebivo stopped checking.');
+  });
+  it('makes no request when opened in a hidden tab until it is visible',async()=>{
+    vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    let visibility='hidden';vi.spyOn(document,'visibilityState','get').mockImplementation(()=>visibility as DocumentVisibilityState);
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
+    await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);await vi.advanceTimersByTimeAsync(20_000)});expect(fetch).not.toHaveBeenCalled();
+    visibility='visible';await act(async()=>{document.dispatchEvent(new Event('visibilitychange'));await vi.advanceTimersByTimeAsync(0)});expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('stops polling after a recheck fails',async()=>{
     vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
     let calls=0;const fetch=vi.fn(async()=>calls++===0?new Response(JSON.stringify({count:0,latest:null})):new Response('{}',{status:503}));globalThis.fetch=fetch as typeof globalThis.fetch;
     await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
-    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Could not check report status.');
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)});expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain("Couldn't check for reports. Make sure Kebivo is still running, then press Check again.");
     await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('times out a hung check, shows it is pending, and lets Check again retry',async()=>{
@@ -91,15 +100,19 @@ describe('P7 settings and integration',()=>{
     const button=()=>host.querySelector<HTMLButtonElement>('.first-report button')!;
     await act(async()=>{button().click()});expect(button().textContent).toBe('Checking…');expect(button().getAttribute('aria-busy')).toBe('true');expect(fetch).toHaveBeenCalledTimes(2);
     await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});
-    expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain('Could not check report status.');expect(button().textContent).toBe('Check again');
+    expect(host.querySelector('.first-report [role="status"]')?.textContent).toContain("Couldn't check for reports. Make sure Kebivo is still running, then press Check again.");expect(button().textContent).toBe('Check again');
     await act(async()=>{button().click()});expect(fetch).toHaveBeenCalledTimes(3);
   });
-  it('stops polling at the two-minute deadline',async()=>{
+  it('says when it stopped and restarts the two-minute window on Check again',async()=>{
     vi.useFakeTimers();host=document.createElement('div');document.body.append(host);root=createRoot(host);
     const fetch=vi.fn(async()=>new Response(JSON.stringify({count:0,latest:null})));globalThis.fetch=fetch as typeof globalThis.fetch;
     await act(async()=>{root.render(<ConnectPanel correctionsEnabled projectId="p1"/>);for(let i=0;i<6;i++)await Promise.resolve()});
     await act(async()=>{await vi.advanceTimersByTimeAsync(120_000)});expect(fetch).toHaveBeenCalledTimes(24);
     await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)});expect(fetch).toHaveBeenCalledTimes(24);
+    const status=()=>host.querySelector('.first-report [role="status"]')?.textContent;
+    expect(status()).toBe('No report yet. Kebivo stopped checking. Press Check again after you send one.');
+    await act(async()=>{host.querySelector<HTMLButtonElement>('.first-report button')!.click();await vi.advanceTimersByTimeAsync(0)});expect(fetch).toHaveBeenCalledTimes(25);expect(status()).toBe('Waiting for your first report.');
+    await act(async()=>{await vi.advanceTimersByTimeAsync(120_000)});expect(fetch).toHaveBeenCalledTimes(48);expect(status()).toContain('Kebivo stopped checking.');
   });
   it('hides first-report status for sample and archived projects',async()=>{
     vi.useFakeTimers();

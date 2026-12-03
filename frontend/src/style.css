@@ -223,13 +223,16 @@ a.summary-tile.danger:hover { border-color:#c98d89; background:#fff0ef; }
 .group-detail-triage { grid-column:2; grid-row:1; }
 .group-detail-columns > .group-detail-main { grid-column:1; grid-row:1 / span 2; }
 .group-detail-curation { grid-column:2; grid-row:2; }
-@media(min-width:1024px) { .group-detail-triage > .panel { margin-bottom:0; padding-bottom:0; border-bottom:0; border-radius:14px 14px 0 0; box-shadow:none; } .group-detail-curation > .panel { padding-top:0; border-top:0; border-radius:0 0 14px 14px; } }
+@media(min-width:1024px) { .group-detail-triage > .panel { display:flow-root; margin-bottom:0; padding-bottom:0; border-bottom:0; border-radius:14px 14px 0 0; box-shadow:none; } .group-detail-curation > .panel { padding-top:0; border-top:0; border-radius:0 0 14px 14px; } }
 .trace-id code { overflow-wrap:anywhere; }
 .trace-id .text-button { margin-left:6px; }
 .group-detail-triage .inline-status { min-height:1.4em; color:#285f4c; font-size:13px; }
 .occurrence-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 18px; }
 .occurrence-match { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .occurrence-summary > div { min-width:0; }
+.occurrence-summary > .full-width { grid-column:1 / -1; }
+.clamped-text { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:8; }
+.clamped-text + .text-button { padding-left:0; }
 .occurrence-summary dt { color:#53645a; font-size:12px; font-weight:700; }
 .occurrence-summary dd { margin:3px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .group-detail-main details { margin-top:14px; }
@@ -289,8 +292,8 @@ button:disabled, button[aria-disabled="true"] { opacity:1; color:#3d4942; backgr
 .button-link { min-height:44px; display:inline-flex; align-items:center; justify-content:center; padding:0 16px; border-radius:8px; background:#35735e; color:white; font-weight:600; text-decoration:none; }
 .button-link:hover { background:#285f4c; }
 .connect-panel { margin-top:16px; }
-.test-event { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:16px 0; }
-.test-event p { margin:0; }
+.test-event, .first-report { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:16px 0; }
+.test-event p, .first-report p { margin:0; }
 .request-summary { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:14px; background:#f7faf7; border-radius:10px; margin-top:16px; }
 .request-summary > div { display:grid; gap:8px; align-content:start; }
 .request-summary code { overflow-wrap:anywhere; }

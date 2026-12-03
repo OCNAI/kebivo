@@ -196,6 +196,15 @@ def test_static_ui_and_dashboard_fallback_keep_api_404_json(tmp_path: Path) -> N
     assert missing_api.json()["error"]["message"] == "Not Found"
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_double_slash_api_path_is_json_404(method: str) -> None:
+    with TestClient(create_app(Settings("test", "test", None, ":memory:"))) as client:
+        # A full URL, because "//api" alone would be read as a host name.
+        response = client.request(method, "http://testserver//api/v1/groups")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
 def test_overlong_path_serves_app_shell_without_error(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

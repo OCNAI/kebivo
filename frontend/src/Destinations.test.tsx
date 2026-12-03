@@ -222,7 +222,7 @@ describe("Destinations admin UI", () => {
     await act(async () => {
       choose("delivery_mode", "weekly_digest");
     });
-    expect(container.textContent).toContain("Server time.");
+    expect(container.textContent).toContain("Server time: UTC unless the container sets TZ. Weeks with nothing to report send nothing.");
     await act(async () => {
       container.querySelector<HTMLInputElement>('input[name="name"]')!.value =
         "Weekly";

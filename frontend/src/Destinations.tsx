@@ -696,7 +696,7 @@ export function Destinations() {
                     ))}
                   </select>
                   <p id="digest-hour-help" className="help-text">
-                    Server time. Weeks with nothing to report send nothing.
+                    Server time: UTC unless the container sets TZ. Weeks with nothing to report send nothing.
                   </p>
                   {fields.digest_weekday && (
                     <small className="field-error">{fields.digest_weekday}</small>
