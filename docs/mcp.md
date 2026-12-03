@@ -151,7 +151,7 @@ them still needs a person to review any change it proposes.
 | HTTP 429 `rate_limited` | Per-IP request limit (`FEEDBACK_RATE_LIMIT_PER_IP`) reached; see `Retry-After`. |
 | JSON-RPC `Unknown tool: <name>` (`-32602`) | Tool name is unknown or no longer authorized. Hidden tools are not distinguished. |
 | Tool result `validation_error` | Invalid or extra input; `isError: true`, with `error.fields[]` containing `field`, `code`, and `message`. |
-| Tool result `idempotency_conflict` | Key was already used for a different submission; `isError: true`. |
+| Tool result `idempotency_conflict` | Key was already used for a different submission; `isError: true`. Send a new `idempotency_key`, or leave it out. |
 | Tool result `rate_limited` | Per-token limit (`FEEDBACK_RATE_LIMIT_PER_TOKEN`, shared with REST) reached; `isError: true` and `retry_after_seconds`. |
 | Tool result `storage_busy` | Storage could not acquire a writer lock or pooled connection within the bounded wait; `isError: true` with `retry_after_seconds` (currently 1). Retry after that wait with the same `idempotency_key`. |
 | Tool result `internal_error` | Unexpected failure; `isError: true` and a `request_id`. |

@@ -114,6 +114,10 @@ def test_idempotency_matrix_and_project_scope(tmp_path: Path) -> None:
     assert (
         conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
     )
+    assert conflict.json()["error"]["message"] == (
+        "This Idempotency-Key was already used with different content. "
+        "Send a new key, or leave the header off."
+    )
     assert counts(app)[:4] == (1, 2, 1, 1)
     other = create_project(client, "beta")
     other_token = issue_token(client, other["id"], "agent").json()["token"]

@@ -422,6 +422,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_sample_data_routes(app)
     mcp_server = install_mcp_route(app)
 
+    # A KEBIVO_URL with a trailing slash gives //api/...; never answer that with SPA HTML.
+    @app.api_route(
+        "//api/{path:path}",
+        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        include_in_schema=False,
+    )
+    def double_slash_api(path: str, request: Request) -> JSONResponse:
+        return error_response(
+            404, "not_found", "Not Found", getattr(request.state, "request_id", None)
+        )
+
     # Serve the built Vite bundle when present (development keeps using Vite's server).
     frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     index_file = frontend_dist / "index.html"

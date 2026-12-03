@@ -10,7 +10,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.concurrency import run_in_threadpool
 
 from kebivo.auth import _peer_ip
-from kebivo.errors import error_response
+from kebivo.errors import IDEMPOTENCY_CONFLICT_MESSAGE, error_response
 from kebivo.feedback.ingest import (
     InvalidIdempotencyKey,
     InvalidSubmission,
@@ -188,7 +188,7 @@ def install_feedback_routes(app: FastAPI) -> None:
                 headers={"Retry-After": "1"},
             ) from None
         except IdempotencyConflict:
-            raise HTTPException(status_code=409, detail="Idempotency conflict") from None
+            raise HTTPException(status_code=409, detail=IDEMPOTENCY_CONFLICT_MESSAGE) from None
         if request.app.state.worker is not None:
             request.app.state.worker.wake()
         headers = {"Idempotent-Replayed": "true"} if result.replayed else {}
