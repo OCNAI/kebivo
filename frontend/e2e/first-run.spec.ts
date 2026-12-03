@@ -281,6 +281,7 @@ test('connect panel receives a report sent outside the page while waiting', asyn
   await noSeriousAxeViolations(page, 'project page after checking stopped');
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalScroll(page);
+  expect(await page.locator('.snippet-code').evaluate((box) => box.scrollWidth - box.clientWidth), 'long snippet lines wrap at 390px').toBeLessThanOrEqual(0);
   await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-stopped-390.png') });
   await noSeriousAxeViolations(page, 'mobile project page after checking stopped');
   await page.setViewportSize({ width: 1280, height: 800 });

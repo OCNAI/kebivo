@@ -305,7 +305,7 @@ button:disabled, button[aria-disabled="true"] { opacity:1; color:#3d4942; backgr
 .event-type-toggle { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border:0; padding:8px 0; }
 .event-type-toggle button[aria-pressed=true] { outline:2px solid #285f4c; outline-offset:2px; }
 .event-type-toggle span { color:var(--ink-muted); font-size:12px; }
-.snippet-code { overflow:auto; white-space:pre; background:#f0f4f1; color:#202b28; padding:14px; border-radius:8px; font-size:12px; line-height:1.6; }
+.snippet-code { overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#f0f4f1; color:#202b28; padding:14px; border-radius:8px; font-size:12px; line-height:1.6; }
 .copy-notice { min-height:1.5em; }
 .account-menu { position:relative; }
 .account-trigger { min-height:44px; max-width:260px; display:flex; align-items:center; gap:8px; background:transparent; color:#34463d; }
