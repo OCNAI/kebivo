@@ -79,6 +79,7 @@ When a pull request changes user-visible behaviour, update these files in the sa
 - `.env.example`, `compose.yaml` and the configuration tables in [`docs/self-hosting.md`](docs/self-hosting.md) for a new or changed setting;
 - `examples/` and the UI snippets for API changes (the acceptance suite checks that they match);
 - `docs/licenses.md` when a dependency changes: run `uv run python scripts/license_inventory.py` (`make check` fails while it is stale);
+- shell examples in `docs/` and the README must work when pasted in order: `make check` fails if a `sh`/`bash` block uses a `$KEBIVO_*` variable not set earlier on the same page (or listed in `scripts/check-doc-snippets.py` with the page that sets it), or calls `curl -s` without `-f`;
 - `CHANGELOG.md` under an "Unreleased" heading, one sentence per user-visible change, with **Breaking:** for anything that needs operator action.
 
 ## Commits and pull requests
