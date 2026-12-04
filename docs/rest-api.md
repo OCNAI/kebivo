@@ -93,6 +93,7 @@ The `request_id` is also in the `X-Request-ID` response header; include it when 
 | Status | `code` | Meaning | Retry? |
 | --- | --- | --- | --- |
 | 400 | `bad_request`, `invalid_idempotency_key` | Malformed JSON, a body that is not an object, or an invalid `Idempotency-Key`. | No. Fix the request. |
+| 400 | `invalid_cursor` | A [gap read](#read-open-gaps) `cursor` that does not match the query. | No. Start again without `cursor`, keeping the same `status` and `sort`. |
 | 401 | `unauthorized` | Token missing, invalid, expired or revoked, or the project is disabled or archived. | No. Fix the token. |
 | 403 | `scope_required`, `corrections_disabled` | The token lacks the scope named in `details.required_scope`, or the project does not accept corrections. | No. For a missing scope, create a new token with that scope on the Projects page. |
 | 409 | `idempotency_conflict` | The key was used for different content. | No. Send a new key, or leave the header off. |
@@ -104,6 +105,22 @@ The `request_id` is also in the `X-Request-ID` response header; include it when 
 | 5xx | `internal_error` or a proxy error | Server or proxy failure. | Yes, with backoff and the same key. |
 
 Network errors and timeouts are also safe to retry with the same idempotency key.
+
+### Project API errors
+
+The admin project endpoints under `/api/v1/projects` use the same envelope. Besides the codes above, they return:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 400 | `invalid_cursor` | The project list `cursor` is not one Kebivo issued. | Start again without `cursor`. |
+| 404 | `project_not_found` | No project has this ID. `details.hint` says how to find one. | List projects with `GET /api/v1/projects` and use an `id` from there. |
+| 409 | `project_archived` | The project is archived, so its tags cannot be edited. | Restore it with `POST /api/v1/projects/{project_id}/restore`. |
+| 409 | `project_inactive` | Test events need an active project that is not archived. | Enable or restore the project first. |
+| 409 | `slug_conflict` | Another project already uses this slug. | Choose another slug. |
+| 409, 422 | `sample_project` | Sample projects cannot send test events (409) or use semantic deduplication (422). | Use a real project. |
+| 422 | `invalid_tag` | A default tag is invalid; the message names it as `tags[<index>]`. | Fix that tag. |
+| 422 | `invalid_destination` | `fallback_destination_id` is not an existing destination. | Use a destination ID from the Destinations page. |
+| 422 | `invalid_provider` | The semantic deduplication provider is missing, disabled or cannot embed. | Pick an enabled provider that supports embeddings. |
 
 ## Retries and rate limits
 

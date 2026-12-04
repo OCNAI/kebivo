@@ -146,11 +146,13 @@ them still needs a person to review any change it proposes.
 | --- | --- |
 | HTTP 401 `unauthorized` | Bearer token missing, invalid, expired, or revoked; project disabled or archived. Includes `WWW-Authenticate: Bearer`. |
 | HTTP 413 `payload_too_large` | Request body exceeds 131,072 bytes. |
+| HTTP 405 `method_not_allowed` | The request is not a `POST`. Send JSON-RPC as `POST /mcp`. |
 | HTTP 421 | `Host` is outside the MCP Host allowlist. |
 | HTTP 403 | Supplied `Origin` is outside `ALLOWED_ORIGINS`. |
 | HTTP 429 `rate_limited` | Per-IP request limit (`FEEDBACK_RATE_LIMIT_PER_IP`) reached; see `Retry-After`. |
 | JSON-RPC `Unknown tool: <name>` (`-32602`) | Tool name is unknown or no longer authorized. Hidden tools are not distinguished. |
 | Tool result `validation_error` | Invalid or extra input; `isError: true`, with `error.fields[]` containing `field`, `code`, and `message`. |
+| Tool result `invalid_cursor` | `list_open_gaps` received a `cursor` that does not match the query; `isError: true`. Start again without `cursor`, keeping the same `status` and `sort`. |
 | Tool result `idempotency_conflict` | Key was already used for a different submission; `isError: true`. Send a new `idempotency_key`, or leave it out. |
 | Tool result `rate_limited` | Per-token limit (`FEEDBACK_RATE_LIMIT_PER_TOKEN`, shared with REST) reached; `isError: true` and `retry_after_seconds`. |
 | Tool result `storage_busy` | Storage could not acquire a writer lock or pooled connection within the bounded wait; `isError: true` with `retry_after_seconds` (currently 1). Retry after that wait with the same `idempotency_key`. |

@@ -382,3 +382,17 @@ def test_rejected_credentials_and_rate_limit_do_not_write(tmp_path: Path) -> Non
     limited = post(client, token, GAP_EXAMPLE)
     assert limited.status_code == 429 and int(limited.headers["Retry-After"]) >= 1
     assert counts(app) == accepted
+
+
+def test_blank_text_names_the_field_without_reflecting_it(tmp_path: Path) -> None:
+    client, app, _, token = setup(tmp_path)
+    for payload, field in (
+        ({"event_type": "knowledge_gap", "question": ""}, "question"),
+        ({"event_type": "knowledge_gap", "question": "ok", "context": "bad\x00secret"}, "context"),
+    ):
+        response = post(client, token, payload)
+        assert response.status_code == 422
+        fields = response.json()["error"]["details"]["fields"]
+        assert [item["field"] for item in fields] == [field]
+        assert "secret" not in response.text
+    assert counts(app)[:2] == (0, 0)
