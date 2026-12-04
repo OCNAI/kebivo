@@ -4,6 +4,9 @@ import ast
 import re
 from pathlib import Path
 
+from kebivo.errors import _code
+from kebivo.tests.test_projects import ORIGIN, make_client
+
 ROOT = Path(__file__).parents[2]
 CODE = re.compile(r"[a-z]+(?:_[a-z]+)*")
 # Call name -> index of the positional argument that holds the error code.
@@ -15,14 +18,6 @@ REST_SOURCES = (
     "kebivo/gaps_read.py",
     "kebivo/projects.py",
 )
-
-# Codes the source can produce that a REST integration does not see, with the reason.
-REST_INTERNAL = {
-    "forbidden": "403 fallback for admin Origin and CSRF checks; project tokens get "
-    "scope_required or corrections_disabled",
-    "not_found": "404 fallback for an unknown URL",
-    "conflict": "409 fallback; every 409 these routes raise has a specific code",
-}
 
 
 def _constant(node: ast.AST | None) -> str | None:
@@ -71,15 +66,14 @@ def documented_codes(doc: str) -> set[str]:
         for line in text.splitlines()
         if line.startswith("| ")
         for cell in line.split("|")[1:3]
-        for code in re.findall(r"`([a-z_]+)`", cell)
+        for code in re.findall(r"`([a-z0-9_]+)`", cell)
     }
 
 
 def test_rest_error_codes_are_documented() -> None:
     raised = set().union(*(codes_raised(source) for source in REST_SOURCES))
     assert {"scope_required", "invalid_cursor", "project_not_found"} <= raised
-    assert set(REST_INTERNAL) <= raised, "stale REST_INTERNAL entry"
-    missing = raised - set(REST_INTERNAL) - documented_codes("docs/rest-api.md")
+    missing = raised - documented_codes("docs/rest-api.md")
     assert missing == set(), f"add these codes to a docs/rest-api.md error table: {missing}"
 
 
@@ -91,3 +85,38 @@ def test_mcp_error_codes_are_documented() -> None:
     assert {"validation_error", "storage_busy", "invalid_cursor"} <= raised
     missing = raised - documented_codes("docs/mcp.md")
     assert missing == set(), f"add these codes to the docs/mcp.md error table: {missing}"
+
+
+def test_status_fallback_codes_are_documented() -> None:
+    """HTTPException statuses without a mapped message get `_code(status)`, e.g. `http_503`."""
+    statuses = {405}  # Starlette's method-not-allowed response
+    for source in (ROOT / "kebivo").rglob("*.py"):
+        if "tests" in source.parts:
+            continue
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "HTTPException":
+                for keyword in node.keywords:
+                    if keyword.arg == "status_code" and isinstance(keyword.value, ast.Constant):
+                        statuses.add(keyword.value.value)
+    assert {401, 403, 404, 409, 503} <= statuses
+    missing = {_code(status) for status in statuses} - documented_codes("docs/rest-api.md")
+    assert missing == set(), f"add these codes to a docs/rest-api.md error table: {missing}"
+
+
+def test_fallback_responses_return_documented_codes(tmp_path: Path) -> None:
+    client, app = make_client(tmp_path / "errors.db")
+    documented = documented_codes("docs/rest-api.md")
+    cases: tuple[tuple[str, str, dict[str, str], int, str], ...] = (
+        ("GET", "/api/v1/feedback", {}, 405, "http_405"),
+        ("GET", "/api/v1/not-implemented", {}, 404, "not_found"),
+        # Signed in, with Origin but without the CSRF token.
+        ("POST", "/api/v1/projects", {"Origin": ORIGIN}, 403, "forbidden"),
+    )
+    for method, path, headers, status, code in cases:
+        response = client.request(method, path, headers=headers, json={})
+        assert response.status_code == status, path
+        error = response.json()["error"]
+        assert error["code"] == code, path
+        assert error["request_id"] == response.headers["X-Request-ID"]
+        assert code in documented, code
+    app.state.engine.dispose()

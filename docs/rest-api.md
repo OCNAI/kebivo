@@ -122,6 +122,18 @@ The admin project endpoints under `/api/v1/projects` use the same envelope. Besi
 | 422 | `invalid_destination` | `fallback_destination_id` is not an existing destination. | Use a destination ID from the Destinations page. |
 | 422 | `invalid_provider` | The semantic deduplication provider is missing, disabled or cannot embed. | Pick an enabled provider that supports embeddings. |
 
+### Generic error codes
+
+Any `/api/v1` endpoint returns one of these codes when no more specific code applies:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 403 | `forbidden` | A signed-in admin request that changes data was sent without the dashboard's `Origin` or a valid `X-CSRF-Token`, or a setup link is invalid or expired. | Send both headers from the signed-in session, or ask for a new setup link. |
+| 404 | `not_found` | No API endpoint has this path, or the item it names (for example a token or destination) does not exist. | Check the path, including the `/api/v1` prefix, and the ID. |
+| 405 | `http_405` | The path exists but not for this method, for example `GET /api/v1/feedback`. | Use the method shown in this guide. |
+| 409 | `conflict` | The request conflicts with the current state, for example creating a token for a sample project. | Read `message` and change the request. |
+| Other | `http_<status>`, for example `http_503` | A status without its own code. `http_503` means a token could not be issued. | Retry a 503. For other statuses, read `message`. |
+
 ## Retries and rate limits
 
 Retry only `429`, `5xx` and network errors. Use exponential backoff (for example 1, 2, 4, 8 seconds), wait at least `Retry-After` on `429`, keep the same `Idempotency-Key`, and give up after a few attempts. Never retry other `4xx` answers unchanged.
