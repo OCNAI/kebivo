@@ -22,7 +22,7 @@ if [[ -z "$previous_ref" ]]; then
 fi
 git rev-parse --verify "${previous_ref}^{commit}" >/dev/null
 for doc in README.md docs/quickstart.md docs/self-hosting.md; do
-  tags="$(grep -oE "ghcr\.io/ocnai/kebivo:[0-9]+\.[0-9]+\.[0-9]+" "$doc" | sort -u)"
+  tags="$(grep -oE "ghcr\.io/ocnai/kebivo:[0-9]+\.[0-9]+\.[0-9]+" "$doc" | sort -u || true)"
   if [[ "$tags" != "ghcr.io/ocnai/kebivo:$version" ]]; then
     echo "$doc must name only ghcr.io/ocnai/kebivo:$version; found: ${tags:-none}" >&2
     exit 2
