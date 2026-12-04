@@ -290,10 +290,21 @@ Report security problems as described in [`SECURITY.md`](../SECURITY.md), not in
 
 The container exits and the log ends with a line that names the problem. For example:
 
-- `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`, or `SettingsError: DATABASE_URL must use SQLite for this application phase` when the keys are already set: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
-- `SettingsError: Cannot write secrets file as uid 10001; set SECRET_KEY and ENCRYPTION_KEY`: the one-command image could not create `/data/kebivo-secrets.env` because the mounted directory is not writable by the container user. Make it writable (for a bind mount, `sudo chown 10001:10001 <host directory>`), or pass both keys with `--env-file`.
+- `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
+- `Cannot write to /data as uid 10001. Fix: …`: see [Data directory not writable](#data-directory-not-writable).
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
+
+### Data directory not writable
+
+Kebivo runs as uid 10001 and stores everything in `/data`. If it can't write there, the container exits with `Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart`, whether the keys are generated or supplied. If the directory stops being writable while Kebivo runs, `/health/ready` returns 503 with `"database": "not_writable"` and the log shows the same line once. This usually means a bind mount owned by root, or a volume mounted read-only:
+
+```sh
+sudo chown -R 10001:10001 /srv/kebivo   # the host directory you mount at /data
+docker run ... -v /srv/kebivo:/data ... # no :ro
+```
+
+Then start the container again.
 
 ## Intake capacity check
 

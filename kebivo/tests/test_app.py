@@ -1,4 +1,5 @@
 import logging
+import os
 import sqlite3
 from io import StringIO
 from pathlib import Path
@@ -47,6 +48,33 @@ def test_readiness_reports_database_failure_but_liveness_stays_up(tmp_path: Path
         "database": "unavailable",
         "worker": "disabled",
     }
+
+
+def test_readiness_fails_while_data_directory_is_not_writable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    data = tmp_path / "data"
+    app = create_app(Settings("Kebivo", "test", None, str(data / "app.db"), worker_enabled=False))
+    Base.metadata.create_all(app.state.engine)
+    with TestClient(app) as client:
+        data.chmod(0o500)
+        try:
+            with caplog.at_level(logging.ERROR, logger="kebivo.app"):
+                first = client.get("/health/ready")
+                second = client.get("/health/ready")
+        finally:
+            data.chmod(0o700)
+        recovered = client.get("/health/ready")
+
+    assert first.status_code == second.status_code == 503
+    assert first.json() == {"status": "not_ready", "database": "not_writable", "worker": "disabled"}
+    assert [r.getMessage() for r in caplog.records if r.name == "kebivo.app"] == [
+        f"Cannot write to {data} as uid {os.getuid()}. Fix: sudo chown -R "
+        f"{os.getuid()}:{os.getuid()} <host directory>, drop :ro from the volume, then restart"
+    ]
+    assert recovered.status_code == 200
 
 
 def test_readiness_degrades_only_metrics_on_read_failure(

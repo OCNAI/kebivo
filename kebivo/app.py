@@ -44,6 +44,7 @@ from kebivo.errors import error_response, install_error_handlers
 from kebivo.feedback.routes import install_feedback_routes
 from kebivo.feedback_guard import FeedbackBodyGuard
 from kebivo.feedback_limits import FixedWindowLimiter
+from kebivo.first_run import unwritable_data_message
 from kebivo.gaps_read import install_gaps_read_routes
 from kebivo.llm.routes import install_llm_provider_routes
 from kebivo.mcp_server import install_mcp_route
@@ -253,6 +254,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title=configured.display_name, lifespan=lifespan, openapi_url=None)
     app.state.database_path = configured.database_path
     app.state.search_ready = _probe_fts5()
+    app.state.data_unwritable_logged = False
     app.state.settings = configured
     app.state.setup_token = None
     app.state.setup_deadline = 0.0
@@ -323,6 +325,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=503,
                 content={"status": "not_ready", "database": "unavailable", "worker": worker_state},
             )
+        problem = unwritable_data_message(Path(app.state.database_path))
+        if problem:
+            if not app.state.data_unwritable_logged:
+                logging.getLogger(__name__).error(problem)
+                app.state.data_unwritable_logged = True
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "database": "not_writable",
+                    "worker": "disabled" if app.state.worker is None else "stopped",
+                },
+            )
+        app.state.data_unwritable_logged = False
         backlog: dict[str, int | None] = {
             "pending_count": None,
             "oldest_pending_age_seconds": None,

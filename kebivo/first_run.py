@@ -1,4 +1,5 @@
-"""Create trial keys once, before the container validates settings or migrates."""
+"""Check the data directory is writable and create trial keys once, before the container
+validates settings or migrates."""
 
 import logging
 import os
@@ -6,6 +7,7 @@ import secrets
 import sqlite3
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
@@ -28,6 +30,47 @@ def database_is_fresh(path: Path) -> bool:
             raise
 
 
+def database_path(values: Mapping[str, str]) -> Path:
+    database_url = values.get("DATABASE_URL", "sqlite:///./data/app.sqlite3")
+    try:
+        url = make_url(database_url)
+    except ArgumentError:
+        url = None
+    if url is None or not url.drivername.startswith("sqlite") or not url.database:
+        raise SettingsError(
+            "DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3"
+        )
+    if "uri" in url.query:
+        raise SettingsError("DATABASE_URL SQLite URI mode is not supported")
+    if "DATABASE_URL" in values and "DATABASE_PATH" in values:
+        if not _same_database(url.database, values["DATABASE_PATH"]):
+            raise SettingsError(
+                "DATABASE_PATH and DATABASE_URL name different files; set only DATABASE_URL"
+            )
+    return Path(values.get("DATABASE_PATH", url.database))
+
+
+def unwritable_data_message(database: Path) -> str | None:
+    """One line on fixing a data directory this process cannot write, or None if it can."""
+    if str(database) == ":memory:":
+        return None
+    directory = database.parent
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        writable = os.access(directory, os.W_OK | os.X_OK) and (
+            not database.exists() or os.access(database, os.R_OK | os.W_OK)
+        )
+    except OSError:
+        writable = False
+    if writable:
+        return None
+    uid = os.getuid()
+    return (
+        f"Cannot write to {directory} as uid {uid}. Fix: sudo chown -R {uid}:{uid} "
+        "<host directory>, drop :ro from the volume, then restart"
+    )
+
+
 def generate(environ: dict[str, str] | None = None) -> None:
     values = os.environ if environ is None else environ
     filename = values.get("KEBIVO_SECRETS_FILE")
@@ -47,24 +90,7 @@ def generate(environ: dict[str, str] | None = None) -> None:
     ]
     if not missing:
         return
-    database_url = values.get("DATABASE_URL", "sqlite:///./data/app.sqlite3")
-    try:
-        url = make_url(database_url)
-    except ArgumentError:
-        url = None
-    if url is None or not url.drivername.startswith("sqlite") or not url.database:
-        raise SettingsError(
-            "DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3"
-        )
-    if "uri" in url.query:
-        raise SettingsError("DATABASE_URL SQLite URI mode is not supported")
-    if "DATABASE_URL" in values and "DATABASE_PATH" in values:
-        if not _same_database(url.database, values["DATABASE_PATH"]):
-            raise SettingsError(
-                "DATABASE_PATH and DATABASE_URL name different files; set only DATABASE_URL"
-            )
-    database_path = Path(values.get("DATABASE_PATH", url.database))
-    if not database_is_fresh(database_path) or path.exists():
+    if not database_is_fresh(database_path(values)) or path.exists():
         raise SettingsError(f"{missing[0]} is required for an existing database or secrets file")
     content = "".join(f"{name}={secrets.token_hex(32)}\n" for name in missing)
     try:
@@ -113,6 +139,10 @@ def generate(environ: dict[str, str] | None = None) -> None:
 
 if __name__ == "__main__":
     try:
+        problem = unwritable_data_message(database_path(os.environ))
+        if problem:
+            print(problem, file=sys.stderr)
+            raise SystemExit(1)
         generate()
     except (SettingsError, sqlite3.Error) as exc:
         print(
