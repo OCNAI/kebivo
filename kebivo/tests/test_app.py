@@ -1,5 +1,8 @@
 import logging
+import os
 import sqlite3
+import threading
+import time
 from io import StringIO
 from pathlib import Path
 from typing import Any, cast
@@ -31,13 +34,16 @@ def test_liveness_and_readiness(tmp_path: Path) -> None:
     assert live.headers["x-request-id"]
 
 
-def test_readiness_reports_database_failure_but_liveness_stays_up(tmp_path: Path) -> None:
+def test_readiness_reports_database_failure_but_liveness_stays_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = create_app(Settings("Kebivo", "test", None, str(tmp_path / "db" / "file")))
-    app.state.database_path = str(tmp_path / "unwritable-parent" / "db.sqlite")
-    # A regular file cannot be used as a directory for SQLite's parent path.
-    (tmp_path / "unwritable-parent").write_text("not a directory", encoding="utf-8")
+
+    def locked(path_value: str) -> None:
+        raise sqlite3.OperationalError("database is locked")
 
     with TestClient(app) as client:
+        monkeypatch.setattr("kebivo.app._probe_sqlite", locked)
         assert client.get("/health/live").status_code == 200
         response = client.get("/health/ready")
 
@@ -47,6 +53,66 @@ def test_readiness_reports_database_failure_but_liveness_stays_up(tmp_path: Path
         "database": "unavailable",
         "worker": "disabled",
     }
+
+
+@pytest.mark.parametrize("mode", [0o500, 0o000], ids=["read-only", "no-access"])
+def test_readiness_fails_while_data_directory_is_not_writable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, mode: int
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    data = tmp_path / "data"
+    app = create_app(Settings("Kebivo", "test", None, str(data / "app.db"), worker_enabled=False))
+    Base.metadata.create_all(app.state.engine)
+    with TestClient(app) as client:
+        data.chmod(mode)
+        try:
+            with caplog.at_level(logging.ERROR, logger="kebivo.app"):
+                first = client.get("/health/ready")
+                second = client.get("/health/ready")
+        finally:
+            data.chmod(0o700)
+        recovered = client.get("/health/ready")
+
+    assert first.status_code == second.status_code == 503
+    assert first.json() == {"status": "not_ready", "database": "not_writable", "worker": "disabled"}
+    assert [r.getMessage() for r in caplog.records if r.name == "kebivo.app"] == [
+        f"Cannot write to {data} as uid {os.getuid()}. Fix: sudo chown -R "
+        f"{os.getuid()}:{os.getuid()} <host directory>, drop :ro from the volume, then restart"
+    ]
+    assert recovered.status_code == 200
+
+
+def test_concurrent_readiness_probes_log_unwritable_data_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = create_app(Settings("Kebivo", "test", None, str(tmp_path / "app.db")))
+    ready = next(r for r in app.routes if getattr(r, "path", None) == "/health/ready")
+    both_checked = threading.Barrier(2, timeout=5)
+    logged: list[str] = []
+
+    def unwritable(database: Path) -> str:
+        both_checked.wait()
+        return "Cannot write to /data"
+
+    def slow_error(message: str) -> None:
+        time.sleep(0.05)  # widen the window between deciding to log and remembering it
+        logged.append(message)
+
+    monkeypatch.setattr("kebivo.app.unwritable_data_message", unwritable)
+    monkeypatch.setattr(logging.getLogger("kebivo.app"), "error", slow_error)
+    results: list[Any] = []
+    threads = [
+        threading.Thread(target=lambda: results.append(ready.endpoint()))  # type: ignore[attr-defined]
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert [r.status_code for r in results] == [503, 503]
+    assert logged == ["Cannot write to /data"]
 
 
 def test_readiness_degrades_only_metrics_on_read_failure(

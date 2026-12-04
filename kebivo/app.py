@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -44,6 +45,7 @@ from kebivo.errors import error_response, install_error_handlers
 from kebivo.feedback.routes import install_feedback_routes
 from kebivo.feedback_guard import FeedbackBodyGuard
 from kebivo.feedback_limits import FixedWindowLimiter
+from kebivo.first_run import unwritable_data_message
 from kebivo.gaps_read import install_gaps_read_routes
 from kebivo.llm.routes import install_llm_provider_routes
 from kebivo.mcp_server import install_mcp_route
@@ -253,6 +255,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title=configured.display_name, lifespan=lifespan, openapi_url=None)
     app.state.database_path = configured.database_path
     app.state.search_ready = _probe_fts5()
+    app.state.data_unwritable_logged = False
+    data_unwritable_lock = threading.Lock()
     app.state.settings = configured
     app.state.setup_token = None
     app.state.setup_deadline = 0.0
@@ -315,10 +319,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health/ready", tags=["health"], response_model=None)
     def ready() -> JSONResponse | dict[str, object]:
         """Report readiness only when SQLite can be opened and queried."""
+        worker_state = "disabled" if app.state.worker is None else "stopped"
+        # Check writability first: a directory uid 10001 cannot enter also fails the probe.
+        problem = unwritable_data_message(Path(app.state.database_path))
+        with data_unwritable_lock:
+            first_report = problem is not None and not app.state.data_unwritable_logged
+            app.state.data_unwritable_logged = problem is not None
+        if first_report:
+            logging.getLogger(__name__).error(problem)
+        if problem:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "database": "not_writable", "worker": worker_state},
+            )
         try:
             _probe_sqlite(app.state.database_path)
         except (OSError, sqlite3.Error, DBAPIError):
-            worker_state = "disabled" if app.state.worker is None else "stopped"
             return JSONResponse(
                 status_code=503,
                 content={"status": "not_ready", "database": "unavailable", "worker": worker_state},
