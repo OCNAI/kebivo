@@ -16,6 +16,7 @@ migrations:
 PY_PATHS = kebivo e2e examples sdk/python
 
 lint:
+	python3 scripts/check-doc-snippets.py
 	uv run ruff check $(PY_PATHS)
 	uv run ruff format --check $(PY_PATHS)
 	cd frontend && npm run lint
