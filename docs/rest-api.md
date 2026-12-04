@@ -122,6 +122,32 @@ The admin project endpoints under `/api/v1/projects` use the same envelope. Besi
 | 422 | `invalid_destination` | `fallback_destination_id` is not an existing destination. | Use a destination ID from the Destinations page. |
 | 422 | `invalid_provider` | The semantic deduplication provider is missing, disabled or cannot embed. | Pick an enabled provider that supports embeddings. |
 
+### Admin API errors
+
+The other signed-in admin endpoints under `/api/v1` (the ones the dashboard uses) use the same envelope and can also return:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 404 | `destination_not_found` | No destination has this ID. | List destinations with `GET /api/v1/destinations` and use an `id` from there. |
+| 404 | `rule_not_found` | No routing rule with this ID belongs to the project. | List rules with `GET /api/v1/projects/{project_id}/routing-rules` and use an `id` from there. |
+| 409 | `destination_name_conflict` | Another destination already uses this name. | Choose another name. |
+| 409 | `destination_in_use` | A routing rule or project fallback points at this destination, or it has delivery history. | Disable it instead, or move those rules and projects to another destination if it has never delivered. |
+| 409 | `secret_unavailable`, `secrets_unavailable` | A stored destination (`secret_unavailable`) or LLM provider (`secrets_unavailable`) secret cannot be decrypted with the current `ENCRYPTION_KEY`. | Restore the matching key (see [Rotate credentials](self-hosting.md#rotate-credentials)) or enter the secret again. |
+| 409 | `sample_destination` | `POST /api/v1/destinations/{destination_id}/test` cannot send a test event for a sample destination. | Test a real destination. |
+| 409 | `sample_data_conflict` | `POST /api/v1/admin/sample-data` cannot load sample data when it is already loaded or real feedback exists. | Remove the sample data first with `DELETE /api/v1/admin/sample-data`. Sample data cannot be loaded once real feedback has arrived. |
+| 409 | `rule_limit` | The project already has 100 routing rules. | Delete a rule first. |
+| 409 | `provider_name_conflict` | Another LLM provider already uses this name. | Choose another name. |
+| 409 | `provider_in_use` | A project uses this LLM provider for semantic deduplication. | Switch that project to another provider, then delete it. |
+| 409 | `feedback_busy` | The worker is processing this feedback right now. | Retry in a few seconds. |
+| 409 | `not_resolved` | A resolution note needs a resolved group. | Resolve the group first. |
+| 422 | `signing_not_enabled` | The destination is not a webhook with signing turned on, so it has no signing secret to rotate. | Turn on signing first. |
+| 422 | `system_destination_immutable` | The built-in inbox can only be enabled or disabled, not edited or deleted. | Change only `enabled`. |
+| 422 | `merge_incompatible` | The source groups are missing, repeated, include the target, or belong to another project or event type. | Merge only groups of the same project and event type. |
+| 422 | `split_all_members` | A split would move every member out of the group. | Leave at least one member in the group. |
+| 422 | `note_limit` | The group, or the merged group, would exceed 500 notes. | Delete notes first. |
+| 422 | `tag_limit`, `tag_edit_limit` | An event would exceed 30 tags, or the group is too large for one tag edit. | Remove tags first, or split the group and edit the parts. |
+| 503 | `llm_busy` | All LLM slots are in use, so the provider test could not start. | Retry in a few seconds. |
+
 ### Generic error codes
 
 Any `/api/v1` endpoint returns one of these codes when no more specific code applies:

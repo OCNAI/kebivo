@@ -5,19 +5,31 @@ import re
 from pathlib import Path
 
 from kebivo.errors import _code
-from kebivo.tests.test_projects import ORIGIN, make_client
+from kebivo.tests.test_projects import ORIGIN, make_client, write_headers
 
 ROOT = Path(__file__).parents[2]
 CODE = re.compile(r"[a-z]+(?:_[a-z]+)*")
 # Call name -> index of the positional argument that holds the error code.
-CODE_ARGUMENT = {"error_response": 1, "ProjectAPIError": 1, "GapsQueryError": 0}
+CODE_ARGUMENT = {
+    "error_response": 1,
+    "ProjectAPIError": 1,
+    "GapsQueryError": 0,
+    "_error": 2,
+    "_fail": 2,
+    "_bad": 1,
+}
 
-REST_SOURCES = (
-    "kebivo/errors.py",
-    "kebivo/feedback/routes.py",
-    "kebivo/gaps_read.py",
-    "kebivo/projects.py",
-)
+
+def rest_sources() -> set[str]:
+    """All modules mounting /api/v1 routes, plus shared API error paths."""
+    sources = {"kebivo/errors.py", "kebivo/feedback_guard.py"}
+    for path in (ROOT / "kebivo").rglob("*.py"):
+        if "tests" in path.parts or path.name == "mcp_server.py":
+            continue
+        source = path.read_text(encoding="utf-8")
+        if "/api/v1" in source and ("APIRouter" in source or path.name == "app.py"):
+            sources.add(path.relative_to(ROOT).as_posix())
+    return sources
 
 
 def _constant(node: ast.AST | None) -> str | None:
@@ -50,6 +62,10 @@ def codes_raised(source: str, calls: set[str] | None = None) -> set[str]:
             if index is not None and len(node.args) > index:
                 if code := _constant(node.args[index]):
                     codes.add(code)
+            elif index is not None:
+                for keyword in node.keywords:
+                    if keyword.arg == "code" and (code := _constant(keyword.value)):
+                        codes.add(code)
     if source == "kebivo/errors.py":
         # Message-to-code and status-to-code maps: every dict value is a code.
         for node in ast.walk(tree):
@@ -71,8 +87,14 @@ def documented_codes(doc: str) -> set[str]:
 
 
 def test_rest_error_codes_are_documented() -> None:
-    raised = set().union(*(codes_raised(source) for source in REST_SOURCES))
-    assert {"scope_required", "invalid_cursor", "project_not_found"} <= raised
+    raised = set().union(*(codes_raised(source) for source in rest_sources()))
+    assert {
+        "scope_required",
+        "invalid_cursor",
+        "project_not_found",
+        "sample_data_conflict",
+        "sample_destination",
+    } <= raised
     missing = raised - documented_codes("docs/rest-api.md")
     assert missing == set(), f"add these codes to a docs/rest-api.md error table: {missing}"
 
@@ -119,4 +141,21 @@ def test_fallback_responses_return_documented_codes(tmp_path: Path) -> None:
         assert error["code"] == code, path
         assert error["request_id"] == response.headers["X-Request-ID"]
         assert code in documented, code
+    app.state.engine.dispose()
+
+
+def test_sample_conflicts_return_documented_codes(tmp_path: Path) -> None:
+    client, app = make_client(tmp_path / "sample-errors.db")
+    headers = write_headers(client)
+    assert client.post("/api/v1/admin/sample-data", headers=headers).status_code == 201
+    destinations = client.get("/api/v1/destinations").json()["items"]
+    sample_id = next(item["id"] for item in destinations if item["is_sample"])
+    for path, code in (
+        ("/api/v1/admin/sample-data", "sample_data_conflict"),
+        (f"/api/v1/destinations/{sample_id}/test", "sample_destination"),
+    ):
+        response = client.post(path, headers=headers)
+        assert response.status_code == 409, path
+        assert response.json()["error"]["code"] == code, path
+        assert code in documented_codes("docs/rest-api.md"), code
     app.state.engine.dispose()
