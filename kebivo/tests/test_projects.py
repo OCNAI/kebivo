@@ -331,3 +331,16 @@ def test_default_tags_replace_normalize_and_audit(tmp_path: Path) -> None:
     archived = client.put(path, json={"tags": []}, headers=write_headers(client))
     assert archived.status_code == 409
     app.state.engine.dispose()
+
+
+def test_unknown_project_error_has_request_id_and_hint(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path / "projects.db")
+    for project_id in ("00000000-0000-4000-8000-000000000000", "not-a-uuid"):
+        response = client.get(f"/api/v1/projects/{project_id}")
+        assert response.status_code == 404
+        error = response.json()["error"]
+        assert error["code"] == "project_not_found"
+        assert error["message"] == "Project not found"
+        assert error["request_id"] == response.headers["X-Request-ID"]
+        assert "GET /api/v1/projects" in error["details"]["hint"]
+        assert project_id not in response.text
