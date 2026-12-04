@@ -102,10 +102,17 @@ the project's knowledge gaps, for example to see which questions your docs miss.
 takes the same `status`, `sort`, `limit` and `cursor` arguments and returns the
 same fields as [`GET /api/v1/groups`](rest-api.md#read-open-gaps), with the same
 limits. Unknown arguments are rejected. Use a separate token that has
-`gaps:read`, not the one your assistant reports with.
+`gaps:read`, not the one your assistant reports with. Create it in the admin
+UI (project → **Project tokens**, with only `gaps:read` turned on) and enter it
+when prompted. Run these commands in bash (on macOS, type `bash` first):
 
 ```bash
-curl -s "$KEBIVO_URL/mcp" \
+export KEBIVO_URL=http://127.0.0.1:8000
+read -rsp 'Read token: ' KEBIVO_READ_TOKEN; printf '\n'; export KEBIVO_READ_TOKEN
+```
+
+```bash
+curl -fsS "$KEBIVO_URL/mcp" \
   -H "Authorization: Bearer $KEBIVO_READ_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \

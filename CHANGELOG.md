@@ -17,6 +17,7 @@
 - The Python and TypeScript SDKs have `list_open_gaps()`, which reads one page of open gaps with a `gaps:read` token and takes the endpoint's `status`, `sort`, `limit` and `cursor` parameters.
 - When `ALLOWED_ORIGINS` has a public `https://` origin and `TRUSTED_PROXY_IPS` is empty, startup logs one warning and **Settings** shows it: "Login limits and rate limits see one address for every client. Set TRUSTED_PROXY_IPS to your proxy's address."
 - The self-hosting settings tables now list `KEBIVO_SECRETS_FILE`, and a test fails if a setting the app reads is missing from them.
+- The read-open-gaps examples in the MCP and REST guides now set `KEBIVO_URL` and prompt for the `gaps:read` token, and the MCP one fails visibly on an HTTP error instead of printing nothing.
 - The Python SDK README explains that the client is synchronous and shows how async apps call it with `asyncio.to_thread`.
 
 ## 0.5.1 — 2026-11-28
