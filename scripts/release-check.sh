@@ -34,6 +34,17 @@ for doc in README.md docs/quickstart.md docs/self-hosting.md; do
   fi
 done
 
+bash scripts/changelog-gaps.sh "$previous_ref"
+if grep -qx '## Unreleased' CHANGELOG.md; then
+  echo "CHANGELOG.md still has ## Unreleased; rename it to ## $version — YYYY-MM-DD." >&2
+  exit 2
+fi
+top_heading="$(grep -m1 '^## ' CHANGELOG.md || true)"
+if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  echo "CHANGELOG.md must start with ## $version — YYYY-MM-DD; found: ${top_heading:-none}" >&2
+  exit 2
+fi
+
 make check
 make audit
 revision="$(git rev-parse HEAD)"

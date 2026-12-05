@@ -237,11 +237,12 @@ Only one Kebivo can use a data volume at a time. The container holds a lock on `
 
 1. Read [`CHANGELOG.md`](../CHANGELOG.md) for configuration changes.
 2. Take a backup (above) and keep `.env` or the one-command volume's key file separately.
-3. Update the source and rebuild:
+3. Update the source and rebuild. `--pull --no-cache` fetches the current base image and Debian security updates instead of reusing cached layers:
 
    ```sh
    git pull
-   docker compose up --build -d --wait
+   docker compose build --pull --no-cache
+   docker compose up -d --wait
    curl -fsS http://127.0.0.1:8000/health/ready
    ```
 
@@ -249,7 +250,7 @@ Only one Kebivo can use a data volume at a time. The container holds a lock on `
 
 The data volume survives the rebuild. To go back, restore the backup you took and check out the matching source; migration downgrades can drop data and are not an upgrade path. Release maintainers verify each version with an image-to-image upgrade check on a populated volume (see [releasing](releasing.md)).
 
-**Webhook payload 1.1 from 0.6.0 (breaking for strict receivers):** Webhook deliveries now send `schema_version` `"1.1"` with two new optional `feedback` fields, `conversation_id` and `source_event_id`. A receiver that validates against the 0.5.x schema, which accepts only `"1.0"` and no extra fields, rejects every delivery, and those deliveries retry and then fail. Before you upgrade, make the receiver accept `"1.1"` and the two fields, or validate with the new [payload schema](webhook-payload.schema.json), which accepts both versions.
+**Webhook payload 1.1 from 0.6.0 (breaking for strict receivers):** Webhook deliveries now send `schema_version` `"1.1"` with two new optional `feedback` fields, `conversation_id` and `source_event_id`. A receiver that validates against the 0.5.x schema, which accepts only `"1.0"` and no extra fields, rejects every delivery, and those deliveries retry and then fail. Before you upgrade, make the receiver accept `"1.1"` and the two fields, or validate with the new [payload schema](webhook-payload.schema.json), which accepts both versions. Your receiver also starts getting each report's `conversation_id` and `source_event_id` exactly as your app sent them, including on deliveries still pending from 0.5.x, so check what you put in them (a phone number or email address, for example) before you upgrade; there is no setting to leave them out.
 
 **Browser login change from 0.3.0:** An install with `ALLOWED_ORIGINS` empty previously refused every browser login. It now permits a valid administrator login from an HTTP loopback origin only when the browser origin exactly matches the request host and port. Set `ALLOWED_ORIGINS` explicitly if you need access through a proxy; an empty value still rejects public origins and a different local port. With it empty, the origin check stops other websites, not other hosts, so keep the port bound to `127.0.0.1`.
 
