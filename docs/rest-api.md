@@ -54,7 +54,7 @@ The body must be a JSON object sent as `application/json`. Unknown fields are re
 | `previous_answer` | Both | Up to 10,000 characters: what the assistant answered. |
 | `context` | Both | Up to 4,000 characters of relevant context. |
 | `agent_id` | Both | Up to 128 characters, identifies the reporting assistant. |
-| `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. |
+| `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. From 0.6.0, `conversation_id` and `source_event_id` are sent unchanged to [webhook receivers](destinations.md#webhook-payload-and-verification), so check what you put in them: no phone numbers, email addresses or other personal identifiers. There is no setting to leave them out. `user_reference` is never sent. |
 | `tags` | Both | Up to 20 strings, each 1–64 characters after normalization. Normalized, deduplicated and combined with the project's default tags. Tags drive [routing](routing.md). |
 | `metadata` | Both | JSON object, at most 8,192 bytes serialized and 8 levels deep. |
 
