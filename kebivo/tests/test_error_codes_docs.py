@@ -118,7 +118,11 @@ def test_status_fallback_codes_are_documented() -> None:
         for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "HTTPException":
                 for keyword in node.keywords:
-                    if keyword.arg == "status_code" and isinstance(keyword.value, ast.Constant):
+                    if (
+                        keyword.arg == "status_code"
+                        and isinstance(keyword.value, ast.Constant)
+                        and isinstance(keyword.value.value, int)
+                    ):
                         statuses.add(keyword.value.value)
     assert {401, 403, 404, 409, 503} <= statuses
     missing = {_code(status) for status in statuses} - documented_codes("docs/rest-api.md")
