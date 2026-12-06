@@ -24,7 +24,7 @@ def is_test_event() -> ColumnElement[bool]:
     )
 
 
-def real_report_query() -> Select[tuple[str]]:
+def real_report_query() -> Select[str]:
     """One report that is neither sample data nor a "Send test event" event."""
     return (
         select(FeedbackEvent.id)

@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
+from typing import cast
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -105,7 +106,7 @@ def candidates(
             "limit": limit,
         },
     ).all()
-    return [Candidate(*row) for row in rows]
+    return [Candidate(*cast(tuple[str, str, str, float], tuple(row))) for row in rows]
 
 
 SYSTEM_PROMPT = (

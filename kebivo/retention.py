@@ -179,7 +179,7 @@ def _delete_rows(
             raise RetentionCancelled
         with factory() as db:
             begin_group_write(db)
-            ids = list(
+            ids: list[Any] = list(
                 db.scalars(select(model.id).where(condition).order_by(model.id).limit(BATCH_ROWS))
             )
             if ids:

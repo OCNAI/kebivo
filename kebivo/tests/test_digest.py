@@ -231,8 +231,8 @@ def test_empty_week_and_new_schedule_send_nothing(tmp_path: Path) -> None:
         assert destination.digest_checked_through == world.slot
         # A fresh schedule starts at the latest slot instead of sending at once.
         destination.digest_checked_through = None
-        world.group(project, "New", 1, timedelta(hours=1))
         db.commit()
+    world.group(project, "New", 1, timedelta(hours=1))
     world.route_all()
     with world.factory() as db:
         assert digest.queue_due(db) == 0
