@@ -9,7 +9,7 @@
 - The weekly digest form says which time zone it uses: UTC unless the container sets `TZ`.
 - A request to a path that starts with `//api/`, such as from a `KEBIVO_URL` with a trailing slash, gets a JSON `404` instead of the web page with a `200`.
 - Each occurrence on the group page shows its conversation ID and source event ID, with a button to copy each one. Fields that were not sent are left out.
-- **Breaking for strict receivers: webhook payload is now 1.1.** A receiver validating against the 0.5.x schema (`"const": "1.0"`, no extra fields) rejects every delivery, and those deliveries retry and then fail. Before upgrading, accept `"1.1"` and the two optional `feedback` fields below, or validate with the new [payload schema](docs/webhook-payload.schema.json), which accepts both `1.0` and `1.1`. This is why the next release is 0.6.0. See [upgrades](docs/self-hosting.md#upgrades).
+- **Breaking for strict receivers: webhook payload is now 1.1.** A receiver validating against the 0.5.x schema (`"const": "1.0"`, no extra fields) rejects every delivery, and those deliveries retry and then fail. Before upgrading, accept `"1.1"` and the two optional `feedback` fields below, or validate with the new [payload schema](docs/webhook-payload.schema.json), which accepts both `1.0` and `1.1`. Receivers also start getting each report's `conversation_id` and `source_event_id` exactly as your app sent them, including on deliveries still pending from 0.5.x, so check what you put in them (a phone number or email address, for example) before upgrading; there is no setting to leave them out. This is why the next release is 0.6.0. See [upgrades](docs/self-hosting.md#upgrades).
 - Webhook `feedback` now carries `conversation_id` and `source_event_id` as sent with the report, or `null`, so a receiver can link back to the conversation. Nothing else in the payload changes, and `user_reference` is still never sent.
 - **Possible duplicates** in the inbox no longer pairs a real group with a sample-data group that asks the same question.
 - On a phone, the group page shows Status, then Occurrences, then notes and tags. The desktop layout is unchanged.
@@ -18,6 +18,8 @@
 - When `ALLOWED_ORIGINS` has a public `https://` origin and `TRUSTED_PROXY_IPS` is empty, startup logs one warning and **Settings** shows it: "Login limits and rate limits see one address for every client. Set TRUSTED_PROXY_IPS to your proxy's address."
 - The self-hosting settings tables now list `KEBIVO_SECRETS_FILE`, and a test fails if a setting the app reads is missing from them.
 - The read-open-gaps examples in the MCP and REST guides now set `KEBIVO_URL` and prompt for the `gaps:read` token, and the MCP one fails visibly on an HTTP error instead of printing nothing.
+- A rejected report now names the field: a blank `question` gives `field: "question"` in `details.fields` over REST (it was `""`) and over MCP (it was `null`). Project API errors use the standard error body with `request_id`, and `project_not_found` adds `details.hint` saying to list projects with `GET /api/v1/projects` and use an `id` from there. Error codes are unchanged.
+- **Settings** says how to set a value: `docker run -e` or `--env-file`, or `.env` with Docker Compose, then restart the container. It links to the configuration reference.
 - The Python SDK README explains that the client is synchronous and shows how async apps call it with `asyncio.to_thread`.
 
 ## 0.5.1 — 2026-11-28
