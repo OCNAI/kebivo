@@ -7,6 +7,7 @@ spans several slots, one digest covers everything since the last handled slot, c
 at MAX_CATCH_UP, instead of one digest per missed week.
 """
 
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
@@ -116,7 +117,7 @@ def queue_due(db: Session, now: datetime | None = None) -> int:
         start = max(_naive(checked), period_start(slot, MAX_CATCH_UP))
         # Projects with routed events in the period, plus projects whose groups only changed
         # status in it; _summary drops groups that were never routed to this destination.
-        projects = db.execute(
+        projects: Iterable[str] = db.execute(
             text("""SELECT p.id FROM routing_matches m
                 JOIN feedback_events e ON e.id=m.event_id
                 JOIN projects p ON p.id=e.project_id

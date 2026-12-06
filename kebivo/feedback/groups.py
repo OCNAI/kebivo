@@ -1,6 +1,7 @@
 """Feedback group creation and integrity checks."""
 
 import json
+from collections.abc import Iterable
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -89,7 +90,7 @@ def create_initial_group(db: Session, event: FeedbackEvent) -> FeedbackGroup:
 def check_integrity(db: Session) -> list[str]:
     """Return every broken membership or derived group invariant."""
     violations: list[str] = []
-    missing = db.execute(
+    missing: Iterable[str] = db.execute(
         text(
             "SELECT e.id FROM feedback_events e LEFT JOIN feedback_group_members m "
             "ON m.event_id=e.id WHERE m.event_id IS NULL ORDER BY e.id"

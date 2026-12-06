@@ -504,7 +504,7 @@ def test_migration_0012_upgrade_and_downgrade_keep_events(tmp_path: Path) -> Non
             ),
             {"hash": "a" * 64, "stamp": stamp},
         )
-        before = connection.exec_driver_sql(
+        before: str = connection.exec_driver_sql(
             "SELECT question FROM feedback_events WHERE id='e'"
         ).scalar_one()
     engine.dispose()
