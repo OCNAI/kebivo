@@ -59,9 +59,10 @@ import json
 import os
 import urllib.error
 import urllib.request
+from kebivo.auth import LOGIN_SOURCE_LIMIT
 
 codes = []
-for number in range(6):
+for number in range(LOGIN_SOURCE_LIMIT + 1):
     request = urllib.request.Request(
         "http://127.0.0.1:8000/api/v1/auth/login",
         json.dumps({"email": f"unknown{number}@example.test", "password": "wrong"}).encode(),
@@ -71,7 +72,7 @@ for number in range(6):
         urllib.request.urlopen(request, timeout=5)
     except urllib.error.HTTPError as error:
         codes.append(error.code)
-assert codes == [401] * 5 + [429], codes
+assert codes == [401] * LOGIN_SOURCE_LIMIT + [429], codes
 print({"loopback_forwarded_login_limits": "passed"})
 PY
 

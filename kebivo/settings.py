@@ -196,7 +196,12 @@ class Settings:
                 raise SettingsError("ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins")
             if environment == "production" and parsed.scheme == "http":
                 if not _is_loopback_host(parsed.hostname):
-                    raise SettingsError("Production ALLOWED_ORIGINS must use HTTPS except loopback")
+                    raise SettingsError(
+                        "Production ALLOWED_ORIGINS must use HTTPS except loopback. Put an "
+                        "HTTPS reverse proxy in front of Kebivo and list its https:// origin, "
+                        "or reach Kebivo through an SSH or VPN tunnel to http://127.0.0.1. "
+                        "See https://docs.kebivo.com/self-hosting/#reverse-proxy-and-tls"
+                    )
 
         public_url = values.get("PUBLIC_URL", "").rstrip("/") or None
         if public_url:
