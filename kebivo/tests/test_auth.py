@@ -190,6 +190,16 @@ def test_ipv6_login_limit_groups_addresses_in_one_64(tmp_path: Path) -> None:
     app.state.engine.dispose()
 
 
+def test_ipv4_mapped_login_sources_are_not_grouped(tmp_path: Path) -> None:
+    _, app = make_client(tmp_path)
+    for index in range(LOGIN_SOURCE_LIMIT):
+        response = login_from(app, "::ffff:192.0.2.1", f"user{index}@example.test", "wrong")
+        assert response.status_code == 401
+    assert login_from(app, "192.0.2.1", "other@example.test", "wrong").status_code == 429
+    assert login_from(app, "::ffff:192.0.2.2", "other@example.test", "wrong").status_code == 401
+    app.state.engine.dispose()
+
+
 def test_appending_proxy_spoof_cannot_change_login_bucket(tmp_path: Path) -> None:
     settings = Settings(
         "Kebivo",

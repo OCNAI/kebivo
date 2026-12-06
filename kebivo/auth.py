@@ -141,6 +141,8 @@ def _login_source_ip(request: Request) -> str:
     except ValueError:
         return source
     if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
         return str(ipaddress.ip_network(f"{address}/64", strict=False))
     return source
 
