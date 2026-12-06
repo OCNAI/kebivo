@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -211,4 +212,69 @@ def test_forwarded_ip_is_used_only_from_configured_proxy(tmp_path: Path) -> None
     )
     assert _peer_ip(trusted) == "203.0.113.9"
     assert _peer_ip(untrusted) == "10.0.0.6"
+    app.state.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("headers", "trusted_proxies", "peer", "expected"),
+    [
+        ([(b"x-forwarded-for", b"203.0.113.9")], ("10.0.0.5",), "10.0.0.5", "203.0.113.9"),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9")],
+            ("10.0.0.5",),
+            "10.0.0.5",
+            "203.0.113.9",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4"), (b"x-forwarded-for", b"203.0.113.9")],
+            ("10.0.0.5",),
+            "10.0.0.5",
+            "203.0.113.9",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9")],
+            ("10.0.0.5",),
+            "10.0.0.6",
+            "10.0.0.6",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9, 10.0.0.4")],
+            ("10.0.0.5",),
+            "10.0.0.5",
+            "10.0.0.4",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9, 10.0.0.4")],
+            ("10.0.0.5", "10.0.0.4"),
+            "10.0.0.5",
+            "203.0.113.9",
+        ),
+    ],
+)
+def test_forwarded_ip_trust_boundary(
+    tmp_path: Path,
+    headers: list[tuple[bytes, bytes]],
+    trusted_proxies: tuple[str, ...],
+    peer: str,
+    expected: str,
+) -> None:
+    settings = Settings(
+        "Kebivo",
+        "test",
+        "test-secret-key-for-auth-tests-000000",
+        str(tmp_path / "proxy.db"),
+        trusted_proxy_ips=trusted_proxies,
+    )
+    app = create_app(settings)
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": headers,
+            "client": (peer, 443),
+            "app": app,
+        }
+    )
+    assert _peer_ip(request) == expected
     app.state.engine.dispose()

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from kebivo import version
 from kebivo.admin_feedback import _iso_utc
 from kebivo.admin_groups import _id, _reject_bearer
-from kebivo.auth import AdminAuth
+from kebivo.auth import AdminAuth, _peer_ip
 from kebivo.errors import error_response
 from kebivo.feedback_guard import MAX_FEEDBACK_BODY
 from kebivo.models import (
@@ -133,7 +133,9 @@ def install_admin_settings_routes(app: Any) -> None:
     @router.get("/settings")
     def get_settings(request: Request, auth: AdminAuth) -> dict[str, Any]:
         db: Session = request.state.db
-        return settings_payload(db, request.app.state.settings)
+        payload = settings_payload(db, request.app.state.settings)
+        payload["operations"]["seen_address"] = _peer_ip(request)
+        return payload
 
     @router.get("/projects/{project_id}/export", response_model=None)
     def export(project_id: str, request: Request, auth: AdminAuth) -> Any:

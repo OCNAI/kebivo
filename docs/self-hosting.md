@@ -167,10 +167,10 @@ Then:
 - Redirect HTTP to HTTPS.
 - Set `ALLOWED_ORIGINS=https://feedback.example.org`.
 - Set `TRUSTED_PROXY_IPS` to the proxy's peer address as the container sees it. With the proxy on the host and Docker's default bridge this is the bridge gateway, for example `172.17.0.1` (see `docker network inspect` for the Compose network's gateway).
-- Make the proxy **replace** `X-Forwarded-For` with the client address, as above.
+- List every proxy hop in `TRUSTED_PROXY_IPS`; proxies that append to `X-Forwarded-For` are supported.
 - Keep the `Authorization` header and the original `Host` for `/mcp`. Because the host in `ALLOWED_ORIGINS` is already allowed for MCP, this setup needs no `MCP_ALLOWED_HOSTS`. If the public URL has a non-default port, include it.
 
-Caddy, Traefik or a cloud load balancer work the same way: TLS at the edge, the original `Host`, a replaced `X-Forwarded-For`, and the proxy in `TRUSTED_PROXY_IPS`.
+Caddy, Traefik or a cloud load balancer work the same way: TLS at the edge, the original `Host`, and every proxy hop in `TRUSTED_PROXY_IPS`.
 
 ## Secrets and what to protect
 
