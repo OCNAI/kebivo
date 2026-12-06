@@ -172,7 +172,7 @@ def send(
 
 
 def parse(raw: bytes) -> Any:
-    return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[arg-type]
+    return BytesParser(policy=policy.default).parsebytes(raw)
 
 
 def test_falls_back_to_next_checked_address(monkeypatch: pytest.MonkeyPatch) -> None:
