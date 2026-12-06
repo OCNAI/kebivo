@@ -1,5 +1,8 @@
 import logging
+import os
 import sqlite3
+import threading
+import time
 from io import StringIO
 from pathlib import Path
 from typing import Any, cast
@@ -9,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from kebivo.app import create_app
 from kebivo.models import Base
-from kebivo.settings import Settings, SettingsError
+from kebivo.settings import PROXY_WARNING, Settings, SettingsError
 
 
 def test_liveness_and_readiness(tmp_path: Path) -> None:
@@ -31,13 +34,16 @@ def test_liveness_and_readiness(tmp_path: Path) -> None:
     assert live.headers["x-request-id"]
 
 
-def test_readiness_reports_database_failure_but_liveness_stays_up(tmp_path: Path) -> None:
+def test_readiness_reports_database_failure_but_liveness_stays_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = create_app(Settings("Kebivo", "test", None, str(tmp_path / "db" / "file")))
-    app.state.database_path = str(tmp_path / "unwritable-parent" / "db.sqlite")
-    # A regular file cannot be used as a directory for SQLite's parent path.
-    (tmp_path / "unwritable-parent").write_text("not a directory", encoding="utf-8")
+
+    def locked(path_value: str) -> None:
+        raise sqlite3.OperationalError("database is locked")
 
     with TestClient(app) as client:
+        monkeypatch.setattr("kebivo.app._probe_sqlite", locked)
         assert client.get("/health/live").status_code == 200
         response = client.get("/health/ready")
 
@@ -47,6 +53,66 @@ def test_readiness_reports_database_failure_but_liveness_stays_up(tmp_path: Path
         "database": "unavailable",
         "worker": "disabled",
     }
+
+
+@pytest.mark.parametrize("mode", [0o500, 0o000], ids=["read-only", "no-access"])
+def test_readiness_fails_while_data_directory_is_not_writable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, mode: int
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    data = tmp_path / "data"
+    app = create_app(Settings("Kebivo", "test", None, str(data / "app.db"), worker_enabled=False))
+    Base.metadata.create_all(app.state.engine)
+    with TestClient(app) as client:
+        data.chmod(mode)
+        try:
+            with caplog.at_level(logging.ERROR, logger="kebivo.app"):
+                first = client.get("/health/ready")
+                second = client.get("/health/ready")
+        finally:
+            data.chmod(0o700)
+        recovered = client.get("/health/ready")
+
+    assert first.status_code == second.status_code == 503
+    assert first.json() == {"status": "not_ready", "database": "not_writable", "worker": "disabled"}
+    assert [r.getMessage() for r in caplog.records if r.name == "kebivo.app"] == [
+        f"Cannot write to {data} as uid {os.getuid()}. Fix: sudo chown -R "
+        f"{os.getuid()}:{os.getuid()} <host directory>, drop :ro from the volume, then restart"
+    ]
+    assert recovered.status_code == 200
+
+
+def test_concurrent_readiness_probes_log_unwritable_data_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = create_app(Settings("Kebivo", "test", None, str(tmp_path / "app.db")))
+    ready = next(r for r in app.routes if getattr(r, "path", None) == "/health/ready")
+    both_checked = threading.Barrier(2, timeout=5)
+    logged: list[str] = []
+
+    def unwritable(database: Path) -> str:
+        both_checked.wait()
+        return "Cannot write to /data"
+
+    def slow_error(message: str) -> None:
+        time.sleep(0.05)  # widen the window between deciding to log and remembering it
+        logged.append(message)
+
+    monkeypatch.setattr("kebivo.app.unwritable_data_message", unwritable)
+    monkeypatch.setattr(logging.getLogger("kebivo.app"), "error", slow_error)
+    results: list[Any] = []
+    threads = [
+        threading.Thread(target=lambda: results.append(ready.endpoint()))  # type: ignore[attr-defined]
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert [r.status_code for r in results] == [503, 503]
+    assert logged == ["Cannot write to /data"]
 
 
 def test_readiness_degrades_only_metrics_on_read_failure(
@@ -200,6 +266,15 @@ def test_static_ui_and_dashboard_fallback_keep_api_404_json(tmp_path: Path) -> N
     assert missing_api.json()["error"]["message"] == "Not Found"
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_double_slash_api_path_is_json_404(method: str) -> None:
+    with TestClient(create_app(Settings("test", "test", None, ":memory:"))) as client:
+        # A full URL, because "//api" alone would be read as a host name.
+        response = client.request(method, "http://testserver//api/v1/groups")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
 def test_overlong_path_serves_app_shell_without_error(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -212,3 +287,38 @@ def test_overlong_path_serves_app_shell_without_error(
         long = client.get("/" + "a" * 5_000)
     assert long.status_code == 200 and long.text == root.text
     assert "Traceback" not in caplog.text and "File name too long" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("origins", "proxies", "warns"),
+    [
+        ("https://feedback.example.org", "", True),
+        ("http://127.0.0.1:8000,https://feedback.example.org", "", True),
+        ("https://feedback.example.org", "172.17.0.1", False),
+        ("https://localhost:8443,https://127.0.0.1", "", False),
+        ("http://127.0.0.1:8000", "", False),
+        ("", "", False),
+    ],
+)
+def test_proxy_warning(origins: str, proxies: str, warns: bool) -> None:
+    configured = Settings.from_env({"ALLOWED_ORIGINS": origins, "TRUSTED_PROXY_IPS": proxies})
+    assert configured.proxy_warning == (PROXY_WARNING if warns else None)
+
+
+def test_proxy_warning_logged_once_at_startup(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    configured = Settings(
+        "Kebivo",
+        "test",
+        None,
+        str(tmp_path / "app.db"),
+        allowed_origins=("https://feedback.example.org",),
+    )
+    with TestClient(create_app(configured)):
+        pass
+    assert caplog.text.count(PROXY_WARNING) == 1
+    caplog.clear()
+    with TestClient(create_app(Settings("Kebivo", "test", None, str(tmp_path / "b.db")))):
+        pass
+    assert PROXY_WARNING not in caplog.text

@@ -219,16 +219,8 @@ def test_ui_snippets_run_and_match_the_examples(admin: Admin, tmp_path: Path) ->
         snippets = _ui_snippets(kind)
         assert snippets["sample"] == SAMPLE_QUESTION
         assert json.loads(snippets["JSON"])["event_type"] == kind
-        (tmp_path / "snippet.py").write_text(snippets["Python"])
-        (tmp_path / "snippet.mts").write_text(snippets["TypeScript"])
-        runs = {
-            "cURL": ["bash", "-c", snippets["cURL"]],
-            "Python": [sys.executable, str(tmp_path / "snippet.py")],
-            "TypeScript": ["node", str(tmp_path / "snippet.mts")],
-        }
         event_ids = set()
-        for name, command in runs.items():
-            # A fresh token per snippet keeps the shared sample Idempotency-Key apart.
+        for name in ("cURL", "Python", "TypeScript"):
             other = admin.project()
             if kind == "knowledge_correction":
                 admin.patch(
@@ -241,19 +233,31 @@ def test_ui_snippets_run_and_match_the_examples(admin: Admin, tmp_path: Path) ->
                     },
                 )
             token = admin.token(other["id"], ["feedback:gap", "feedback:correction"])
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                env={**env, "KEBIVO_TOKEN": token},
-            )
-            assert result.returncode == 0, (name, result.stderr)
-            assert "202" in result.stdout, (kind, name, result.stdout)
+            # A builder sends the sample, changes the question and sends again: both land.
+            for question in (SAMPLE_QUESTION, "How do I cancel my plan?"):
+                source = snippets[name]
+                assert source.count(SAMPLE_QUESTION) == 1, (kind, name)
+                source = source.replace(SAMPLE_QUESTION, question)
+                if name == "cURL":
+                    command = ["bash", "-c", source]
+                else:
+                    script = tmp_path / ("snippet.py" if name == "Python" else "snippet.mts")
+                    script.write_text(source)
+                    command = [sys.executable if name == "Python" else "node", str(script)]
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    env={**env, "KEBIVO_TOKEN": token},
+                )
+                assert result.returncode == 0, (name, result.stderr)
+                assert "202" in result.stdout, (kind, name, result.stdout)
             listed = admin.get(f"/admin/feedback?project_id={other['id']}")["items"]
-            assert len(listed) == 1 and listed[0]["event_type"] == kind, (kind, name)
-            event_ids.add(listed[0]["id"])
-        assert len(event_ids) == 3
+            assert len(listed) == 2, (kind, name)
+            assert {item["event_type"] for item in listed} == {kind}, (kind, name)
+            event_ids.update(item["id"] for item in listed)
+        assert len(event_ids) == 6
     config = json.loads(_ui_snippets("knowledge_gap")["MCP"])["mcpServers"]["kebivo"]
     example = json.loads((EXAMPLES / "mcp-client-config.json").read_text())["mcpServers"]["kebivo"]
     assert set(config) == set(example) and config["type"] == example["type"]

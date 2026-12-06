@@ -54,7 +54,7 @@ The body must be a JSON object sent as `application/json`. Unknown fields are re
 | `previous_answer` | Both | Up to 10,000 characters: what the assistant answered. |
 | `context` | Both | Up to 4,000 characters of relevant context. |
 | `agent_id` | Both | Up to 128 characters, identifies the reporting assistant. |
-| `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. |
+| `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. From 0.6.0, `conversation_id` and `source_event_id` are sent unchanged to [webhook receivers](destinations.md#webhook-payload-and-verification), so check what you put in them: no phone numbers, email addresses or other personal identifiers. There is no setting to leave them out. `user_reference` is never sent. |
 | `tags` | Both | Up to 20 strings, each 1–64 characters after normalization. Normalized, deduplicated and combined with the project's default tags. Tags drive [routing](routing.md). |
 | `metadata` | Both | JSON object, at most 8,192 bytes serialized and 8 levels deep. |
 
@@ -93,17 +93,73 @@ The `request_id` is also in the `X-Request-ID` response header; include it when 
 | Status | `code` | Meaning | Retry? |
 | --- | --- | --- | --- |
 | 400 | `bad_request`, `invalid_idempotency_key` | Malformed JSON, a body that is not an object, or an invalid `Idempotency-Key`. | No. Fix the request. |
+| 400 | `invalid_cursor` | A [gap read](#read-open-gaps) `cursor` that does not match the query. | No. Start again without `cursor`, keeping the same `status` and `sort`. |
 | 401 | `unauthorized` | Token missing, invalid, expired or revoked, or the project is disabled or archived. | No. Fix the token. |
 | 403 | `scope_required`, `corrections_disabled` | The token lacks the scope named in `details.required_scope`, or the project does not accept corrections. | No. For a missing scope, create a new token with that scope on the Projects page. |
-| 409 | `idempotency_conflict` | The key was used for different content. | No. Use a new key for a new report. |
+| 409 | `idempotency_conflict` | The key was used for different content. | No. Send a new key, or leave the header off. |
 | 413 | `payload_too_large` | The body exceeds 131,072 bytes. | No. Shorten it. |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. | No. |
 | 422 | `validation_error` | A field is missing, unknown, too long or has the wrong type. `details.fields` lists each problem. | No. |
 | 429 | `rate_limited` | Too many requests. | Yes, after `Retry-After` seconds. |
 | 503 | `storage_busy` | SQLite could not acquire a writer lock or pooled connection within the bounded wait. No acceptance is reported. | Yes, after `Retry-After` seconds with the same key. |
+| 507 | `storage_full` | The `/data` volume is full, so nothing was stored. Earlier reports are intact. | Yes, with the same key, once the operator frees space. |
 | 5xx | `internal_error` or a proxy error | Server or proxy failure. | Yes, with backoff and the same key. |
 
 Network errors and timeouts are also safe to retry with the same idempotency key.
+
+### Project API errors
+
+The admin project endpoints under `/api/v1/projects` use the same envelope. Besides the codes above, they return:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 400 | `invalid_cursor` | The project list `cursor` is not one Kebivo issued. | Start again without `cursor`. |
+| 404 | `project_not_found` | No project has this ID. `details.hint` says how to find one. | List projects with `GET /api/v1/projects` and use an `id` from there. |
+| 409 | `project_archived` | The project is archived, so its tags cannot be edited. | Restore it with `POST /api/v1/projects/{project_id}/restore`. |
+| 409 | `project_inactive` | Test events need an active project that is not archived. | Enable or restore the project first. |
+| 409 | `slug_conflict` | Another project already uses this slug. | Choose another slug. |
+| 409, 422 | `sample_project` | Sample projects cannot send test events (409) or use semantic deduplication (422). | Use a real project. |
+| 422 | `invalid_tag` | A default tag is invalid; the message names it as `tags[<index>]`. | Fix that tag. |
+| 422 | `invalid_destination` | `fallback_destination_id` is not an existing destination. | Use a destination ID from the Destinations page. |
+| 422 | `invalid_provider` | The semantic deduplication provider is missing, disabled or cannot embed. | Pick an enabled provider that supports embeddings. |
+
+### Admin API errors
+
+The other signed-in admin endpoints under `/api/v1` (the ones the dashboard uses) use the same envelope and can also return:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 404 | `destination_not_found` | No destination has this ID. | List destinations with `GET /api/v1/destinations` and use an `id` from there. |
+| 404 | `rule_not_found` | No routing rule with this ID belongs to the project. | List rules with `GET /api/v1/projects/{project_id}/routing-rules` and use an `id` from there. |
+| 409 | `destination_name_conflict` | Another destination already uses this name. | Choose another name. |
+| 409 | `destination_in_use` | A routing rule or project fallback points at this destination, or it has delivery history. | Disable it instead, or move those rules and projects to another destination if it has never delivered. |
+| 409 | `secret_unavailable`, `secrets_unavailable` | A stored destination (`secret_unavailable`) or LLM provider (`secrets_unavailable`) secret cannot be decrypted with the current `ENCRYPTION_KEY`. | Restore the matching key (see [Rotate credentials](self-hosting.md#rotate-credentials)) or enter the secret again. |
+| 409 | `sample_destination` | `POST /api/v1/destinations/{destination_id}/test` cannot send a test event for a sample destination. | Test a real destination. |
+| 409 | `sample_data_conflict` | `POST /api/v1/admin/sample-data` cannot load sample data when it is already loaded or real feedback exists. | Remove the sample data first with `DELETE /api/v1/admin/sample-data`. Sample data cannot be loaded once real feedback has arrived. |
+| 409 | `rule_limit` | The project already has 100 routing rules. | Delete a rule first. |
+| 409 | `provider_name_conflict` | Another LLM provider already uses this name. | Choose another name. |
+| 409 | `provider_in_use` | A project uses this LLM provider for semantic deduplication. | Switch that project to another provider, then delete it. |
+| 409 | `feedback_busy` | The worker is processing this feedback right now. | Retry in a few seconds. |
+| 409 | `not_resolved` | A resolution note needs a resolved group. | Resolve the group first. |
+| 422 | `signing_not_enabled` | The destination is not a webhook with signing turned on, so it has no signing secret to rotate. | Turn on signing first. |
+| 422 | `system_destination_immutable` | The built-in inbox can only be enabled or disabled, not edited or deleted. | Change only `enabled`. |
+| 422 | `merge_incompatible` | The source groups are missing, repeated, include the target, or belong to another project or event type. | Merge only groups of the same project and event type. |
+| 422 | `split_all_members` | A split would move every member out of the group. | Leave at least one member in the group. |
+| 422 | `note_limit` | The group, or the merged group, would exceed 500 notes. | Delete notes first. |
+| 422 | `tag_limit`, `tag_edit_limit` | An event would exceed 30 tags, or the group is too large for one tag edit. | Remove tags first, or split the group and edit the parts. |
+| 503 | `llm_busy` | All LLM slots are in use, so the provider test could not start. | Retry in a few seconds. |
+
+### Generic error codes
+
+Any `/api/v1` endpoint returns one of these codes when no more specific code applies:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 403 | `forbidden` | A signed-in admin request that changes data was sent without the dashboard's `Origin` or a valid `X-CSRF-Token`, or a setup link is invalid or expired. | Send both headers from the signed-in session, or ask for a new setup link. |
+| 404 | `not_found` | No API endpoint has this path, or the item it names (for example a token or destination) does not exist. | Check the path, including the `/api/v1` prefix, and the ID. |
+| 405 | `http_405` | The path exists but not for this method, for example `GET /api/v1/feedback`. | Use the method shown in this guide. |
+| 409 | `conflict` | The request conflicts with the current state, for example creating a token for a sample project. | Read `message` and change the request. |
+| Other | `http_<status>`, for example `http_503` | A status without its own code. `http_503` means a token could not be issued. | Retry a 503. For other statuses, read `message`. |
 
 ## Retries and rate limits
 
@@ -117,12 +173,15 @@ Reporting feedback should never break your user's conversation. Send it in the b
 
 A token with the `gaps:read` scope can list its project's knowledge gaps, for example from a nightly job that writes the top questions into your docs repo. Correction groups are not included.
 
-Create a read token in the admin UI (project → **Project tokens**, with only `gaps:read` turned on) and paste it in place of `<READ_TOKEN>`:
+Create a read token in the admin UI (project → **Project tokens**, with only `gaps:read` turned on) and enter it when prompted. Run these commands in bash (on macOS, type `bash` first):
 
 ```bash
 export KEBIVO_URL=http://127.0.0.1:8000
-export KEBIVO_READ_TOKEN='<READ_TOKEN>'
-curl -s "$KEBIVO_URL/api/v1/groups?status=open&sort=occurrences&limit=2" \
+read -rsp 'Read token: ' KEBIVO_READ_TOKEN; printf '\n'; export KEBIVO_READ_TOKEN
+```
+
+```bash
+curl -fsS "$KEBIVO_URL/api/v1/groups?status=open&sort=occurrences&limit=2" \
   -H "Authorization: Bearer $KEBIVO_READ_TOKEN"
 ```
 

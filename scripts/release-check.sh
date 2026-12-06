@@ -21,13 +21,30 @@ if [[ -z "$previous_ref" ]]; then
   exit 2
 fi
 git rev-parse --verify "${previous_ref}^{commit}" >/dev/null
-for doc in README.md docs/quickstart.md; do
-  tags="$(grep -oE "ghcr\.io/ocnai/kebivo:[0-9]+\.[0-9]+\.[0-9]+" "$doc" | sort -u)"
+for doc in README.md docs/quickstart.md docs/self-hosting.md; do
+  tags="$(grep -oE "ghcr\.io/ocnai/kebivo:[0-9]+\.[0-9]+\.[0-9]+" "$doc" | sort -u || true)"
   if [[ "$tags" != "ghcr.io/ocnai/kebivo:$version" ]]; then
     echo "$doc must name only ghcr.io/ocnai/kebivo:$version; found: ${tags:-none}" >&2
     exit 2
   fi
+  pins="$(grep -oE "raw\.githubusercontent\.com/OCNAI/kebivo/[^/[:space:]]+" "$doc" | sort -u || true)"
+  if [[ -n "$pins" && "$pins" != "raw.githubusercontent.com/OCNAI/kebivo/v$version" ]]; then
+    echo "$doc must download files only from raw.githubusercontent.com/OCNAI/kebivo/v$version; found: $pins" >&2
+    exit 2
+  fi
 done
+
+bash scripts/changelog-gaps.sh "$previous_ref"
+if grep -qx '## Unreleased' CHANGELOG.md; then
+  echo "CHANGELOG.md still has ## Unreleased; rename it to ## $version — YYYY-MM-DD." >&2
+  exit 2
+fi
+top_heading="$(grep -m1 '^## ' CHANGELOG.md || true)"
+if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+   ! python3 -c 'from datetime import date; import sys; date.fromisoformat(sys.argv[1])' "${top_heading##* — }" >/dev/null 2>&1; then
+  echo "CHANGELOG.md must start with ## $version — a valid YYYY-MM-DD date; found: ${top_heading:-none}" >&2
+  exit 2
+fi
 
 make check
 make audit

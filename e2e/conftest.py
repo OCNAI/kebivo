@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 import httpx
 import pytest
@@ -30,7 +30,6 @@ MODE = os.environ.get("E2E_MODE", "online")
 RUNNER = os.environ.get("E2E_RUNNER_HOST", "runner")
 RECEIVER = f"http://{RUNNER}:8080"
 LLM = f"http://{RUNNER}:8765"
-T = TypeVar("T")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -78,7 +77,7 @@ def unique(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:10]}"
 
 
-def wait_for(
+def wait_for[T](
     probe: Callable[[], T | None], *, timeout: float = 30, interval: float = 0.25, what: str = ""
 ) -> T:
     deadline = time.monotonic() + timeout

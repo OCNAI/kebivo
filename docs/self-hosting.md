@@ -75,7 +75,7 @@ A wrong-origin 403 lists configured `ALLOWED_ORIGINS` when set. With an empty li
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `APP_BIND_ADDRESS`, `APP_PORT` | `127.0.0.1`, `8000` | Compose only: the host address and port. Keep loopback behind a reverse proxy. |
-| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs whose `X-Forwarded-For` is used for client-IP rate limits. Forwarded headers from other peers are ignored. |
+| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs whose `X-Forwarded-For` is used for client-IP login and rate limits. Forwarded headers from other peers are ignored. If `ALLOWED_ORIGINS` has a public `https://` origin and this is empty, the log and **Settings** warn that every client shares one address, so one client's failed logins can lock out the rest. |
 | `MCP_ENABLED` | `true` | `false` removes `/mcp` at startup. |
 | `MCP_ALLOWED_HOSTS` | Empty | Extra `host` or `host:port` values accepted in the MCP `Host` header. Loopback and hosts from `ALLOWED_ORIGINS` are always allowed. |
 
@@ -121,6 +121,7 @@ Values are whole days from 1 to 36500; `0` turns off automatic deletion for that
 | `APP_ENV` | `production` in the image | `development`, `test` or `production`. Production enforces the key and origin rules. |
 | `DATABASE_URL` | `sqlite:////data/app.sqlite3` | Must be a SQLite file URL; SQLite URI mode (`uri=true`) is unsupported. Compose fixes it to the volume. |
 | `DATABASE_PATH` | From `DATABASE_URL` | Optional. If you set it, it must name the same file as `DATABASE_URL`, or startup stops. Prefer setting only `DATABASE_URL`. |
+| `KEBIVO_SECRETS_FILE` | `/data/kebivo-secrets.env` in the image | Where the image keeps generated keys. On a fresh volume with `SECRET_KEY` or `ENCRYPTION_KEY` unset, startup writes the missing ones here (mode 0600), then reads them from this file on every start. An environment key that differs from the file stops startup. Set it empty to turn this off and pass both keys yourself. |
 | `DISPLAY_NAME` | `Kebivo` | Backend display name (the OpenAPI title). The UI name comes from `config/project.json` at build time. |
 
 Compose passes only the variables listed in `compose.yaml`. Restart the container after changing `.env`: `docker compose up -d`.
@@ -176,10 +177,10 @@ Then:
 - Redirect HTTP to HTTPS.
 - Set `ALLOWED_ORIGINS=https://feedback.example.org`.
 - Set `TRUSTED_PROXY_IPS` to the proxy's peer address as the container sees it. With the proxy on the host and Docker's default bridge this is the bridge gateway, for example `172.17.0.1` (see `docker network inspect` for the Compose network's gateway).
-- Make the proxy **replace** `X-Forwarded-For` with the client address, as above.
+- List every proxy hop in `TRUSTED_PROXY_IPS`; proxies that append to `X-Forwarded-For` are supported.
 - Keep the `Authorization` header and the original `Host` for `/mcp`. Because the host in `ALLOWED_ORIGINS` is already allowed for MCP, this setup needs no `MCP_ALLOWED_HOSTS`. If the public URL has a non-default port, include it.
 
-Caddy, Traefik or a cloud load balancer work the same way: TLS at the edge, the original `Host`, a replaced `X-Forwarded-For`, and the proxy in `TRUSTED_PROXY_IPS`.
+Caddy, Traefik or a cloud load balancer work the same way: TLS at the edge, the original `Host`, and every proxy hop in `TRUSTED_PROXY_IPS`.
 
 ### No certificate? Use a tunnel
 
@@ -256,17 +257,20 @@ Only one Kebivo can use a data volume at a time. The container holds a lock on `
 
 1. Read [`CHANGELOG.md`](../CHANGELOG.md) for configuration changes.
 2. Take a backup (above) and keep `.env` or the one-command volume's key file separately.
-3. Update the source and rebuild:
+3. Update the source and rebuild. `--pull --no-cache` fetches the current base image and Debian security updates instead of reusing cached layers:
 
    ```sh
    git pull
-   docker compose up --build -d --wait
+   docker compose build --pull --no-cache
+   docker compose up -d --wait
    curl -fsS http://127.0.0.1:8000/health/ready
    ```
 
 4. Check the version in **Settings** or with `docker compose exec app python -m kebivo.cli version`.
 
 The data volume survives the rebuild. To go back, restore the backup you took and check out the matching source; migration downgrades can drop data and are not an upgrade path. Release maintainers verify each version with an image-to-image upgrade check on a populated volume (see [releasing](releasing.md)).
+
+**Webhook payload 1.1 from 0.6.0 (breaking for strict receivers):** Webhook deliveries now send `schema_version` `"1.1"` with two new optional `feedback` fields, `conversation_id` and `source_event_id`. A receiver that validates against the 0.5.x schema, which accepts only `"1.0"` and no extra fields, rejects every delivery, and those deliveries retry and then fail. Before you upgrade, make the receiver accept `"1.1"` and the two fields, or validate with the new [payload schema](webhook-payload.schema.json), which accepts both versions. Your receiver also starts getting each report's `conversation_id` and `source_event_id` exactly as your app sent them, including on deliveries still pending from 0.5.x, so check what you put in them (a phone number or email address, for example) before you upgrade; there is no setting to leave them out.
 
 **Browser login change from 0.3.0:** An install with `ALLOWED_ORIGINS` empty previously refused every browser login. It now permits a valid administrator login from an HTTP loopback origin only when the browser origin exactly matches the request host and port. Set `ALLOWED_ORIGINS` explicitly if you need access through a proxy; an empty value still rejects public origins and a different local port. With it empty, the origin check stops other websites, not other hosts, so keep the port bound to `127.0.0.1`.
 
@@ -308,16 +312,27 @@ Report security problems as described in [`SECURITY.md`](../SECURITY.md), not in
 
 The container exits and the log ends with a line that names the problem. For example:
 
-- `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`, or `SettingsError: DATABASE_URL must use SQLite for this application phase` when the keys are already set: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
-- `SettingsError: Cannot write secrets file as uid 10001; set SECRET_KEY and ENCRYPTION_KEY`: the one-command image could not create `/data/kebivo-secrets.env` because the mounted directory is not writable by the container user. Make it writable (for a bind mount, `sudo chown 10001:10001 <host directory>`), or pass both keys with `--env-file`.
+- `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
+- `Cannot write to /data as uid 10001. Fix: …`: see [Data directory not writable](#data-directory-not-writable).
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
+
+### Data directory not writable
+
+Kebivo runs as uid 10001 and stores everything in `/data`. If it can't write there, the container exits with `Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart`, whether the keys are generated or supplied. If the directory stops being writable while Kebivo runs, `/health/ready` returns 503 with `"database": "not_writable"` and the log shows the same line once. This usually means a bind mount owned by root, or a volume mounted read-only:
+
+```sh
+sudo chown -R 10001:10001 /srv/kebivo   # the host directory you mount at /data
+docker run ... -v /srv/kebivo:/data ... # no :ro
+```
+
+Then start the container again.
 
 ## Intake capacity check
 
 The 0.2.0 one-host observation used 4 CPU cores, 7.6 GiB RAM, 10,000 reports, 8 concurrent writers, and a load generator on the same host. It saw 9 SQLite lock HTTP 500s, p95 response time 1.1 seconds, and a 5.2-second maximum. A 12,000-job routing queue drained at roughly 24–30 jobs per second. These are observations from one host, not capacity guarantees. Keep the database on local storage and watch `routing_backlog` during bursts. Increase host capacity or reduce intake if the pending age keeps growing; SQLite still has one writer, and a sustained overload may return retryable 503s.
 
-`/health/ready` is public. Its aggregate queue count and oldest age reveal approximate intake and routing activity; restrict access at your proxy if that information is sensitive. Under pool or writer contention, feedback requests return `503 storage_busy` with `Retry-After: 1` after a bounded wait. A `202` is the only acceptance confirmation. Retry `503` with the same idempotency key. Admin test events also return retryable `503` under storage contention, but they do not support idempotency keys, so a retry after an uncertain network result may create another test event.
+`/health/ready` is public. Its aggregate queue count and oldest age reveal approximate intake and routing activity; restrict access at your proxy if that information is sensitive. Under pool or writer contention, feedback requests return `503 storage_busy` with `Retry-After: 1` after a bounded wait. A `202` is the only acceptance confirmation. Retry `503` with the same idempotency key. Admin test events also return retryable `503` under storage contention, but they do not support idempotency keys, so a retry after an uncertain network result may create another test event. If the `/data` volume fills up, reports return `507 storage_full` and nothing is stored; earlier reports stay intact. Free space, then retry with the same key and take a backup.
 
 In a disposable worker-enabled run with rate limits raised, 1,000 reports at 8 writers returned 1,000 `202` (p95 0.655 s, maximum 3.065 s). At 32 writers, 999 returned `202` and one returned retryable `503`; 999 persisted, p95 was 1.761 s, and the maximum was 3.459 s. There were no `500` or network errors. These are same-host observations, not capacity guarantees.
 

@@ -102,10 +102,17 @@ the project's knowledge gaps, for example to see which questions your docs miss.
 takes the same `status`, `sort`, `limit` and `cursor` arguments and returns the
 same fields as [`GET /api/v1/groups`](rest-api.md#read-open-gaps), with the same
 limits. Unknown arguments are rejected. Use a separate token that has
-`gaps:read`, not the one your assistant reports with.
+`gaps:read`, not the one your assistant reports with. Create it in the admin
+UI (project → **Project tokens**, with only `gaps:read` turned on) and enter it
+when prompted. Run these commands in bash (on macOS, type `bash` first):
 
 ```bash
-curl -s "$KEBIVO_URL/mcp" \
+export KEBIVO_URL=http://127.0.0.1:8000
+read -rsp 'Read token: ' KEBIVO_READ_TOKEN; printf '\n'; export KEBIVO_READ_TOKEN
+```
+
+```bash
+curl -fsS "$KEBIVO_URL/mcp" \
   -H "Authorization: Bearer $KEBIVO_READ_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
@@ -146,14 +153,17 @@ them still needs a person to review any change it proposes.
 | --- | --- |
 | HTTP 401 `unauthorized` | Bearer token missing, invalid, expired, or revoked; project disabled or archived. Includes `WWW-Authenticate: Bearer`. |
 | HTTP 413 `payload_too_large` | Request body exceeds 131,072 bytes. |
+| HTTP 405 `method_not_allowed` | The request is not a `POST`. Send JSON-RPC as `POST /mcp`. |
 | HTTP 421 | `Host` is outside the MCP Host allowlist. |
 | HTTP 403 | Supplied `Origin` is outside `ALLOWED_ORIGINS`. |
 | HTTP 429 `rate_limited` | Per-IP request limit (`FEEDBACK_RATE_LIMIT_PER_IP`) reached; see `Retry-After`. |
 | JSON-RPC `Unknown tool: <name>` (`-32602`) | Tool name is unknown or no longer authorized. Hidden tools are not distinguished. |
 | Tool result `validation_error` | Invalid or extra input; `isError: true`, with `error.fields[]` containing `field`, `code`, and `message`. |
-| Tool result `idempotency_conflict` | Key was already used for a different submission; `isError: true`. |
+| Tool result `invalid_cursor` | `list_open_gaps` received a `cursor` that does not match the query; `isError: true`. Start again without `cursor`, keeping the same `status` and `sort`. |
+| Tool result `idempotency_conflict` | Key was already used for a different submission; `isError: true`. Send a new `idempotency_key`, or leave it out. |
 | Tool result `rate_limited` | Per-token limit (`FEEDBACK_RATE_LIMIT_PER_TOKEN`, shared with REST) reached; `isError: true` and `retry_after_seconds`. |
 | Tool result `storage_busy` | Storage could not acquire a writer lock or pooled connection within the bounded wait; `isError: true` with `retry_after_seconds` (currently 1). Retry after that wait with the same `idempotency_key`. |
+| Tool result `storage_full` | The `/data` volume is full and nothing was stored; `isError: true`. Retry with the same `idempotency_key` once the operator frees space. |
 | Tool result `internal_error` | Unexpected failure; `isError: true` and a `request_id`. |
 
 HTTP errors use `{ "error": { "code", "message", "request_id" } }` where the

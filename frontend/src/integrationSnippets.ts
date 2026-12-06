@@ -4,7 +4,6 @@
 export type FeedbackKind = 'knowledge_gap' | 'knowledge_correction';
 
 export const SAMPLE_QUESTION = 'Do you ship to Mexico?';
-export const SAMPLE_IDEMPOTENCY_KEY = 'shipping-question-001';
 export const TOKEN_PLACEHOLDER = '<PROJECT_TOKEN>';
 
 export function sampleBody(kind: FeedbackKind): Record<string, unknown> {
@@ -30,8 +29,7 @@ export function restSnippets(origin: string, kind: FeedbackKind): Record<'JSON' 
     cURL: `curl -i ${endpoint} \\
   -H "Authorization: Bearer $KEBIVO_TOKEN" \\
   -H 'Content-Type: application/json' \\
-  -H 'Idempotency-Key: ${SAMPLE_IDEMPOTENCY_KEY}' \\
-  --data '${body}'`,
+  --data '${JSON.stringify(sampleBody(kind), null, 2)}'`,
     Python: `import json, os, urllib.request
 
 url = os.environ.get("KEBIVO_URL", "${origin}").rstrip("/") + "/api/v1/feedback"
@@ -39,7 +37,6 @@ body = ${body}
 request = urllib.request.Request(url, json.dumps(body).encode(), headers={
     "Authorization": "Bearer " + os.environ["KEBIVO_TOKEN"],
     "Content-Type": "application/json",
-    "Idempotency-Key": "${SAMPLE_IDEMPOTENCY_KEY}",
 })
 with urllib.request.urlopen(request) as response:
     print(response.status, response.read().decode())`,
@@ -48,7 +45,6 @@ with urllib.request.urlopen(request) as response:
   headers: {
     "Authorization": \`Bearer \${process.env.KEBIVO_TOKEN}\`,
     "Content-Type": "application/json",
-    "Idempotency-Key": "${SAMPLE_IDEMPOTENCY_KEY}",
   },
   body: JSON.stringify(${body}),
 });

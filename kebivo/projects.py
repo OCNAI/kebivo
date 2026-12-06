@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from kebivo.admin_feedback import _iso_utc
 from kebivo.admin_groups import _reject_bearer
 from kebivo.auth import AdminAuth, _peer_ip
-from kebivo.feedback.ingest import RateLimited, StorageBusy, ingest
+from kebivo.errors import STORAGE_FULL_MESSAGE, error_response
+from kebivo.feedback.ingest import RateLimited, StorageBusy, StorageFull, ingest
 from kebivo.feedback.tags import normalize_tag_v1
 from kebivo.models import (
     AdminUser,
@@ -41,6 +42,9 @@ EMBEDDING_SIMILARITY_DEFAULT = 0.93
 EMBEDDING_MAX_SCAN_DEFAULT = 2000
 EMBEDDING_MAX_SCAN_CAP = 5000
 MAX_PAGE_SIZE = 100
+
+
+PROJECT_NOT_FOUND_HINT = "List projects with GET /api/v1/projects and use an id from there."
 
 
 class ProjectAPIError(Exception):
@@ -381,6 +385,8 @@ def install_project_routes(app: Any) -> None:
                 detail="Feedback storage busy; retry",
                 headers={"Retry-After": "1"},
             ) from None
+        except StorageFull:
+            raise HTTPException(status_code=507, detail=STORAGE_FULL_MESSAGE) from None
         group_id = db.scalar(
             select(FeedbackGroupMember.group_id).where(
                 FeedbackGroupMember.event_id == result.event_id
@@ -639,10 +645,13 @@ def install_project_routes(app: Any) -> None:
             db.commit()
         return _serialize(project, db)
 
-    async def project_error_handler(_request: Request, exc: ProjectAPIError) -> JSONResponse:
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"error": {"code": exc.code, "message": exc.message}},
+    async def project_error_handler(request: Request, exc: ProjectAPIError) -> JSONResponse:
+        return error_response(
+            exc.status_code,
+            exc.code,
+            exc.message,
+            getattr(request.state, "request_id", None),
+            {"hint": PROJECT_NOT_FOUND_HINT} if exc.code == "project_not_found" else None,
         )
 
     app.add_exception_handler(ProjectAPIError, project_error_handler)

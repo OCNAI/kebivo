@@ -1,14 +1,27 @@
+import socket
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
+import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from starlette.requests import Request
 
 from kebivo.app import create_app
-from kebivo.auth import COOKIE_NAME, _digest, _peer_ip, _private_digest, create_admin
+from kebivo.auth import (
+    COOKIE_NAME,
+    LOGIN_SOURCE_LIMIT,
+    _digest,
+    _peer_ip,
+    _private_digest,
+    create_admin,
+)
 from kebivo.models import AdminSession, AdminUser, AuditEvent, Base, LoginAttempt
 from kebivo.settings import Settings
 
@@ -341,3 +354,119 @@ def test_parallel_wrong_logins_cannot_pass_the_lock_together(tmp_path: Path) -> 
         outcomes = db.scalars(select(LoginAttempt.succeeded)).all()
         assert sorted(outcomes) == [False] * 5 + [True]
     app.state.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("headers", "trusted_proxies", "peer", "expected"),
+    [
+        ([(b"x-forwarded-for", b"203.0.113.9")], ("10.0.0.5",), "10.0.0.5", "203.0.113.9"),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9")],
+            ("10.0.0.5",),
+            "10.0.0.5",
+            "203.0.113.9",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4"), (b"x-forwarded-for", b"203.0.113.9")],
+            ("10.0.0.5",),
+            "10.0.0.5",
+            "203.0.113.9",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9")],
+            ("10.0.0.5",),
+            "10.0.0.6",
+            "10.0.0.6",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9, 10.0.0.4")],
+            ("10.0.0.5",),
+            "10.0.0.5",
+            "10.0.0.4",
+        ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, 203.0.113.9, 10.0.0.4")],
+            ("10.0.0.5", "10.0.0.4"),
+            "10.0.0.5",
+            "203.0.113.9",
+        ),
+    ],
+)
+def test_forwarded_ip_trust_boundary(
+    tmp_path: Path,
+    headers: list[tuple[bytes, bytes]],
+    trusted_proxies: tuple[str, ...],
+    peer: str,
+    expected: str,
+) -> None:
+    settings = Settings(
+        "Kebivo",
+        "test",
+        "test-secret-key-for-auth-tests-000000",
+        str(tmp_path / "proxy.db"),
+        trusted_proxy_ips=trusted_proxies,
+    )
+    app = create_app(settings)
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": headers,
+            "client": (peer, 443),
+            "app": app,
+        }
+    )
+    assert _peer_ip(request) == expected
+    app.state.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("trusted_proxies", "forwarded"),
+    [
+        ((), "198.51.100.{number}"),
+        (("127.0.0.1",), "198.51.100.{number}, garbage"),
+    ],
+)
+def test_uvicorn_preserves_socket_peer_for_login_limits(
+    tmp_path: Path, trusted_proxies: tuple[str, ...], forwarded: str
+) -> None:
+    settings = Settings(
+        "Kebivo",
+        "test",
+        "test-secret-key-for-auth-tests-000000",
+        str(tmp_path / "uvicorn-proxy.db"),
+        trusted_proxy_ips=trusted_proxies,
+        worker_enabled=False,
+    )
+    app = create_app(settings)
+    Base.metadata.create_all(app.state.engine)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="critical", proxy_headers=False))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.03)
+        assert server.started
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}") as client:
+            codes = [
+                client.post(
+                    "/api/v1/auth/login",
+                    headers={
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "X-Forwarded-For": forwarded.format(number=number),
+                    },
+                    json={"email": f"unknown{number}@example.test", "password": "wrong"},
+                ).status_code
+                for number in range(LOGIN_SOURCE_LIMIT + 1)
+            ]
+        assert codes == [401] * LOGIN_SOURCE_LIMIT + [429]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+        app.state.engine.dispose()

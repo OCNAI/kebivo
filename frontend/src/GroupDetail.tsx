@@ -36,6 +36,7 @@ type Delivery = {
   destination_id: string;
   last_error_message?: string | null;
 };
+type HistoryItem = { id: string; action: string; created_at: string; actor_type?: string; from_status?: string | null; to_status?: string | null; details?: Record<string, unknown> };
 type DeliveryPage = { items: Delivery[]; next_cursor: string | null };
 const statusLabels: Record<string, string> = { open: "Open", in_progress: "In progress", resolved: "Resolved", dismissed: "Dismissed" };
 const traceIds = [["conversation_id", "Conversation ID"], ["source_event_id", "Source event ID"]] as const;
@@ -53,6 +54,25 @@ const safe = (value: unknown) => (
   </pre>
 );
 
+// Long answers are clamped in CSS; the toggle appears only when text is actually cut off.
+function ClampedText({ text, label }: { text: string; label: string }) {
+  const ref = React.useRef<HTMLDivElement | null>(null);
+  const id = React.useId();
+  const [open, setOpen] = React.useState(false);
+  const [cut, setCut] = React.useState(false);
+  React.useEffect(() => {
+    const element = ref.current;
+    if (!element || open) return;
+    const observer = new ResizeObserver(() => setCut(element.scrollHeight > element.clientHeight + 1));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open, text]);
+  return <>
+    <div id={id} ref={ref} className={open ? undefined : "clamped-text"}>{text}</div>
+    {cut && <button type="button" className="text-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>{open ? "Show less" : label}</button>}
+  </>;
+}
+
 export function GroupDetail({
   groupId,
   navigate,
@@ -63,8 +83,9 @@ export function GroupDetail({
   const [group, setGroup] = React.useState<Group | null>(null),
     [events, setEvents] = React.useState<Event[]>([]),
     [history, setHistory] = React.useState<
-      { id: string; action: string; created_at: string; actor_type?: string; from_status?: string | null; to_status?: string | null; details?: Record<string, unknown> }[]
+      HistoryItem[]
     >([]),
+    [olderHistory, setOlderHistory] = React.useState(false),
     [deliveries, setDeliveries] = React.useState<Delivery[]>([]),
     [deliveryCursor, setDeliveryCursor] = React.useState<string | null>(null),
     [deliveryLoading, setDeliveryLoading] = React.useState(false),
@@ -145,7 +166,8 @@ export function GroupDetail({
           `admin/groups/${groupId}/events`,
         ),
         apiRequest<{
-          items: { id: string; action: string; created_at: string; actor_type?: string; from_status?: string | null; to_status?: string | null; details?: Record<string, unknown> }[];
+          items: HistoryItem[];
+          next_cursor?: string | null;
         }>(`admin/groups/${groupId}/history`),
         apiRequest<DeliveryPage>(`deliveries?group_id=${groupId}&limit=50`),
       ]);
@@ -153,6 +175,7 @@ export function GroupDetail({
       setEvents(e.items);
       setMore(e.next_cursor);
       setHistory(h.items);
+      setOlderHistory(Boolean(h.next_cursor));
       setDeliveries(d.items);
       setDeliveryCursor(d.next_cursor ?? null);
     } catch (x) {
@@ -251,6 +274,12 @@ export function GroupDetail({
       </main>
     );
   const clusters = [...events.reduce((map, ev) => map.set(sameText(ev), [...(map.get(sameText(ev)) ?? []), ev]), new Map<string, Event[]>()).values()];
+  const historyRuns = history.reduce<HistoryItem[][]>((runs, item) => {
+    const last = runs.at(-1);
+    if (item.action === "occurrence_added" && last?.[0].action === "occurrence_added") last.push(item);
+    else runs.push([item]);
+    return runs;
+  }, []);
   const occurrence = (ev: Event, copies?: React.ReactNode) => (
     <article className="panel" id={`event-${ev.id}`} key={ev.id}>
       <h3>Occurrence <code>{ev.id}</code></h3>
@@ -259,14 +288,14 @@ export function GroupDetail({
       {group.representative.event_id === ev.id ? <span className="badge active" title="This occurrence supplies the text used as the group title">Representative · group title</span> : <button className="quiet-button" onClick={() => void mutate(`admin/groups/${groupId}`, "PATCH", { representative_event_id: ev.id })}>Make representative</button>}
       <label><input type="checkbox" aria-label={`Select occurrence ${ev.id} for split`} checked={selectedEvents.includes(ev.id)} onChange={e => { const checked = e.target.checked; if (checked) setMoreActions(true); setSelectedEvents(current => checked ? [...current, ev.id] : current.filter(id => id !== ev.id)); }} /> Select for split</label>
       <dl className="occurrence-summary">
-        {Boolean(ev.agent_reported.question) && <div><dt>Question</dt><dd>{String(ev.agent_reported.question)}</dd></div>}
+        {Boolean(ev.agent_reported.question) && <div className="full-width"><dt>Question</dt><dd>{String(ev.agent_reported.question)}</dd></div>}
+        {Boolean(ev.agent_reported.previous_answer) && <div className="full-width"><dt>Previous answer</dt><dd><ClampedText text={String(ev.agent_reported.previous_answer)} label="Show full answer" /></dd></div>}
+        {Boolean(ev.agent_reported.context) && <div className="full-width"><dt>Context</dt><dd><ClampedText text={String(ev.agent_reported.context)} label="Show full context" /></dd></div>}
         <div><dt>Reported via</dt><dd>{String(ev.system.submitted_via ?? "unknown")}</dd></div>
         {Boolean(ev.system.token_name) && <div><dt>Token</dt><dd>{String(ev.system.token_name)}</dd></div>}
         <div><dt>Reported</dt><dd>{ev.system.received_at ? <time dateTime={ev.system.received_at}>{new Date(ev.system.received_at).toLocaleString()}</time> : "Time unavailable"}</dd></div>
         {Boolean(ev.agent_reported.agent_id) && <div><dt>Agent</dt><dd>{String(ev.agent_reported.agent_id)}</dd></div>}
         {traceIds.map(([field, label]) => Boolean(ev.agent_reported[field]) && <div key={field}><dt>{label}</dt><dd className="trace-id"><code>{String(ev.agent_reported[field])}</code> <button type="button" className="text-button" aria-label={`Copy ${label.toLowerCase()} ${String(ev.agent_reported[field])}`} onClick={() => void copyValue(String(ev.agent_reported[field]), label)}>Copy</button></dd></div>)}
-        {Boolean(ev.agent_reported.previous_answer) && <div><dt>Previous answer</dt><dd>{String(ev.agent_reported.previous_answer)}</dd></div>}
-        {Boolean(ev.agent_reported.context) && <div><dt>Context</dt><dd>{String(ev.agent_reported.context)}</dd></div>}
         {ev.event_type === "knowledge_correction" && Boolean(ev.agent_reported.correction ?? ev.submitted_correction) && <div><dt>Submitted correction (unverified)</dt><dd>{stringify(ev.agent_reported.correction ?? ev.submitted_correction)}</dd></div>}
       </dl>
       <details><summary>Technical details</summary><h4>System</h4>{safe(ev.system)}{Boolean(ev.agent_reported.metadata) && Object.keys(ev.agent_reported.metadata as object).length > 0 && <><h4>Metadata</h4>{safe(ev.agent_reported.metadata)}</>}</details>
@@ -455,13 +484,18 @@ export function GroupDetail({
         }}>Load more occurrences</button></div>}
         <section>
           <h2>Group history</h2>
-          {history.map((h) => (
+          {historyRuns.map((run, index) => run.length > 1 ? (
+            <p key={run[0].id}>
+              {/* Only the newest page is loaded, so the oldest run can be longer than what we see. */}
+              {run.length}{olderHistory && index === historyRuns.length - 1 ? " or more" : ""} reports added · {new Date(run[run.length - 1].created_at).toLocaleString()} – {new Date(run[0].created_at).toLocaleString()}
+            </p>
+          ) : run.map((h) => (
             <p key={h.id}>
-              {h.action}{h.from_status || h.to_status ? ` · ${h.from_status ?? "∅"} → ${h.to_status ?? "∅"}` : ""} · {h.actor_type ?? "unknown actor"} · {new Date(h.created_at).toLocaleString()}
+              {h.action === "occurrence_added" ? "1 report added" : h.action}{h.from_status || h.to_status ? ` · ${h.from_status ?? "∅"} → ${h.to_status ?? "∅"}` : ""} · {h.actor_type ?? "unknown actor"} · {new Date(h.created_at).toLocaleString()}
               {h.action === "merged" && <span> · {Array.isArray(h.details?.source_group_ids) ? h.details.source_group_ids.length : 0} source groups · {typeof h.details?.moved_events === "number" ? h.details.moved_events : 0} occurrences</span>}
               {(h.action === "split_out" || h.action === "split_in") && <span> · {Array.isArray(h.details?.event_ids) ? h.details.event_ids.length : 0} occurrences</span>}
             </p>
-          ))}
+          )))}
         </section>
         <section>
           <h2>Delivery history</h2>

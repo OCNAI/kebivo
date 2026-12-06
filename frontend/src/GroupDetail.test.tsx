@@ -100,6 +100,48 @@ describe("group detail safety and sections", () => {
     expect(Array.from(container.querySelectorAll("button")).filter((button) => button.textContent === "Retry")).toHaveLength(1);
   });
 
+  it("puts the evidence first, clamps long answers and collapses repeated history rows", async () => {
+    let cut = true;
+    vi.stubGlobal("ResizeObserver", class { constructor(private callback: () => void) {} observe() { this.callback(); } disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => (cut ? 400 : 100));
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    const base = globalThis.fetch;
+    const added = (id: number) => ({ id: `h${id}`, action: "occurrence_added", actor_type: "system", created_at: `2026-01-02T03:0${id}:00Z` });
+    let older: string | null = null;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/admin/groups/g1/events")) return new Response(JSON.stringify({ items: [{ id: "e1", event_type: "knowledge_gap", agent_reported: { question: "Q", previous_answer: "Long answer", context: "Long context", conversation_id: "c1" }, system: { submitted_via: "rest" }, tags: [] }], next_cursor: null }));
+      if (url.includes("/admin/groups/g1/history")) return new Response(JSON.stringify({ items: [added(9), added(8), { id: "h7", action: "status_changed", from_status: "resolved", to_status: "open", created_at: "2026-01-02T03:07:00Z" }, added(6), added(5), added(4)], next_cursor: older }));
+      return base(input, init);
+    }) as typeof fetch;
+    const render = async () => { await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await new Promise((resolve) => setTimeout(resolve, 0)); }); };
+    await render();
+    expect([...container.querySelectorAll("#event-e1 dt")].map((dt) => dt.textContent).slice(0, 4)).toEqual(["Question", "Previous answer", "Context", "Reported via"]);
+    const button = [...container.querySelectorAll("button")].find((item) => item.textContent === "Show full answer")!;
+    expect(container.textContent).toContain("Show full context");
+    const text = document.getElementById(button.getAttribute("aria-controls")!)!;
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(text.className).toBe("clamped-text");
+    act(() => button.click());
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.textContent).toBe("Show less");
+    expect(text.className).toBe("");
+    expect(container.textContent).toContain("2 reports added");
+    expect(container.textContent).toContain("3 reports added");
+    expect(container.textContent).toContain("status_changed · resolved → open");
+    expect(container.textContent).not.toContain("occurrence_added");
+    act(() => root.unmount());
+    root = createRoot(container);
+    cut = false;
+    older = "next";
+    await render();
+    expect(container.textContent).not.toContain("Show full answer");
+    expect(container.textContent).not.toContain("Show full context");
+    expect(container.textContent).toContain("2 reports added");
+    expect(container.textContent).toContain("3 or more reports added");
+    vi.unstubAllGlobals();
+  });
+
   it("labels each occurrence match method", async () => {
     const methods = ["initial", "exact", "semantic", "manual_merge", "manual_split"] as const;
     globalThis.fetch = vi.fn(async (input) => {

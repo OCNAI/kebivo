@@ -4,7 +4,7 @@ import json
 import unicodedata
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from kebivo.feedback.tags import display_tag_v1, normalize_tag_v1
 
@@ -59,6 +59,19 @@ def _metadata_depth(value: object, depth: int = 1) -> None:
             raise ValueError("Metadata contains a control character")
 
 
+_TEXT_LIMITS = {
+    "question": 10000,
+    "correction": 20000,
+    "previous_answer": 10000,
+    "context": 4000,
+    "source_reference": 2000,
+    "agent_id": 128,
+    "conversation_id": 256,
+    "source_event_id": 256,
+    "user_reference": 256,
+}
+
+
 class FeedbackBase(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -72,26 +85,11 @@ class FeedbackBase(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=20)
     metadata: dict[str, object] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def check_fields(self) -> "FeedbackBase":
-        for name, limit in (
-            ("question", 10000),
-            ("correction", 20000),
-            ("previous_answer", 10000),
-            ("context", 4000),
-            ("source_reference", 2000),
-            ("agent_id", 128),
-            ("conversation_id", 256),
-            ("source_event_id", 256),
-            ("user_reference", 256),
-        ):
-            if hasattr(self, name):
-                setattr(
-                    self,
-                    name,
-                    _text(getattr(self, name), limit, name in {"question", "correction"}),
-                )
-        return self
+    @field_validator(*_TEXT_LIMITS, check_fields=False)
+    @classmethod
+    def check_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        name = info.field_name or ""
+        return _text(value, _TEXT_LIMITS[name], name in {"question", "correction"})
 
     @field_validator("tags")
     @classmethod

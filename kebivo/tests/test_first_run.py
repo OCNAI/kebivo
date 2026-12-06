@@ -19,9 +19,7 @@ from kebivo.models import AdminUser, Base
 from kebivo.settings import Settings, SettingsError
 
 
-@pytest.mark.parametrize(
-    "case", ["key_mismatch", "existing_database", "unwritable_data", "not_a_url"]
-)
+@pytest.mark.parametrize("case", ["key_mismatch", "existing_database", "not_a_url"])
 def test_entrypoint_settings_errors_are_one_line(tmp_path: Path, case: str) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -48,13 +46,9 @@ def test_entrypoint_settings_errors_are_one_line(tmp_path: Path, case: str) -> N
             db.execute("CREATE TABLE alembic_version (version_num TEXT)")
             db.execute("INSERT INTO alembic_version VALUES ('0016')")
         expected = "SECRET_KEY is required for an existing database or secrets file"
-    elif case == "not_a_url":
+    else:
         env["DATABASE_URL"] = "not-a-url"
         expected = "DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3"
-    else:
-        data.rmdir()
-        data.write_text("not a directory")
-        expected = "Cannot write secrets file (Not a directory); set SECRET_KEY and ENCRYPTION_KEY"
 
     result = subprocess.run(
         ["sh", "docker/entrypoint.sh"], env=env, capture_output=True, text=True, check=False
@@ -66,6 +60,54 @@ def test_entrypoint_settings_errors_are_one_line(tmp_path: Path, case: str) -> N
     assert "s" * 40 not in result.stderr
     assert "t" * 40 not in result.stderr
     assert "ab" * 32 not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "case", ["generated_keys", "supplied_keys", "existing_read_only", "not_a_directory"]
+)
+def test_unwritable_data_stops_startup_with_one_line(tmp_path: Path, case: str) -> None:
+    if case != "not_a_directory" and os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    data = tmp_path / "data"
+    data.mkdir()
+    secrets_file = data / "kebivo-secrets.env"
+    env = {
+        **os.environ,
+        "APP_ENV": "production",
+        "KEBIVO_SECRETS_FILE": str(secrets_file),
+        "DATABASE_URL": f"sqlite:///{data / 'app.sqlite3'}",
+        "SECRET_KEY": "",
+        "ENCRYPTION_KEY": "",
+    }
+    if case == "supplied_keys":
+        env["SECRET_KEY"] = "t" * 40
+        env["ENCRYPTION_KEY"] = "cd" * 32
+    if case == "existing_read_only":
+        secrets_file.write_text("SECRET_KEY=" + "s" * 40 + "\nENCRYPTION_KEY=" + "ab" * 32 + "\n")
+        with sqlite3.connect(data / "app.sqlite3") as db:
+            db.execute("CREATE TABLE alembic_version (version_num TEXT)")
+    if case == "not_a_directory":
+        data.rmdir()
+        data.write_text("not a directory")
+    else:
+        # A root-owned 0700 bind mount looks like 0000 to the app user; a :ro volume
+        # refuses writes like 0500.
+        data.chmod(0o500 if case == "existing_read_only" else 0o000)
+    try:
+        result = subprocess.run(
+            ["sh", "docker/entrypoint.sh"], env=env, capture_output=True, text=True, check=False
+        )
+    finally:
+        if data.is_dir():
+            data.chmod(0o700)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"Cannot write to {data} as uid {os.getuid()}. Fix: sudo chown -R "
+        f"{os.getuid()}:{os.getuid()} <host directory>, drop :ro from the volume, then restart\n"
+    )
+    for secret in ("s" * 40, "t" * 40, "ab" * 32, "cd" * 32):
+        assert secret not in result.stderr
 
 
 def test_app_import_settings_error_is_one_line(tmp_path: Path) -> None:

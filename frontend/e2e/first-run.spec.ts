@@ -251,3 +251,50 @@ test('setup with sample data leads to a connected project; only a real report sh
   await context.close();
   await api.dispose();
 });
+
+test('connect panel receives a report sent outside the page while waiting', async ({ browser, baseURL, request }) => {
+  const { api, admin } = await loginApi(baseURL!);
+  const project = await admin.call<{ id: string }>('POST', '/projects', {
+    name: 'Polling acceptance', slug: `polling-${Date.now()}`,
+  });
+  const token = (await admin.call<{ token: string }>('POST', `/projects/${project.id}/tokens`, {
+    name: 'Polling acceptance token',
+  })).token;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await page.clock.install();
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  await page.goto('/');
+  const projectChoice = page.getByRole('button', { name: /Polling acceptance/ });
+  await expect(projectChoice).toBeVisible();
+  await projectChoice.click();
+  await expect(page.getByRole('heading', { name: 'Polling acceptance', level: 2 })).toBeVisible();
+  const status = page.locator('.first-report [role="status"]');
+  await expect(status).toContainText('Waiting for your first report.');
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-waiting-1280.png') });
+
+  // The page says so when the two-minute window ends, and Check again starts a new one.
+  await page.clock.fastForward(125_000);
+  await expect(status).toHaveText('No report yet. Kebivo stopped checking. Press Check again after you send one.');
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-stopped-1280.png') });
+  await noSeriousAxeViolations(page, 'project page after checking stopped');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHorizontalScroll(page);
+  expect(await page.locator('.snippet-code').evaluate((box) => box.scrollWidth - box.clientWidth), 'long snippet lines wrap at 390px').toBeLessThanOrEqual(0);
+  await page.locator('.connect-panel').screenshot({ path: path.join(ARTIFACTS, 'connect-stopped-390.png') });
+  await noSeriousAxeViolations(page, 'mobile project page after checking stopped');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(status).toHaveText('Waiting for your first report.');
+
+  const response = await request.post(new URL('/api/v1/feedback', baseURL!).toString(), {
+    headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': `polling-${Date.now()}` },
+    data: { event_type: 'knowledge_gap', question: 'Does polling update the open panel?' },
+  });
+  expect(response.status(), await response.text()).toBe(202);
+  await expect(status).toContainText('Received 1 report', { timeout: 15_000 });
+
+  await context.close();
+  await api.dispose();
+});

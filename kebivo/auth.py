@@ -120,15 +120,17 @@ def _peer_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
     if peer not in request.app.state.settings.trusted_proxy_ips:
         return peer
-    forwarded = request.headers.get("x-forwarded-for", "")
-    # The configured proxy must replace X-Forwarded-For with the immediate client.
-    candidate = forwarded.split(",", 1)[0].strip()
-    try:
-        import ipaddress
+    import ipaddress
 
-        return str(ipaddress.ip_address(candidate))
-    except ValueError:
-        return peer
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    for candidate in reversed(forwarded.split(",")):
+        try:
+            address = str(ipaddress.ip_address(candidate.strip()))
+        except ValueError:
+            return peer
+        if address not in request.app.state.settings.trusted_proxy_ips:
+            return address
+    return peer
 
 
 def _login_wait(db: Session, identity_key: str, source_key: str) -> int:
