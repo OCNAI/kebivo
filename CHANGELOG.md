@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Login and per-address rate limits now resolve the client through trusted proxy chains, including proxies that append to `X-Forwarded-For`. Settings shows the address Kebivo sees for your current request. The image now starts Uvicorn with `--no-proxy-headers`, so only `TRUSTED_PROXY_IPS` decides which forwarded addresses count; keep that flag if you override the container command.
+
 - If Kebivo can't write to `/data`, such as a bind mount owned by root or a volume mounted `:ro`, the container exits with one line instead of a traceback: `Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart`. This happens whether the keys are generated or supplied. If `/data` stops being writable while Kebivo runs, `/health/ready` returns 503 with `"database": "not_writable"`. See [Data directory not writable](docs/self-hosting.md#data-directory-not-writable).
 - If the `/data` volume fills up, a report gets `507 storage_full` ("Kebivo's disk is full; free space on the /data volume, then retry with the same idempotency key") instead of `500 internal_error`, and MCP returns a `storage_full` tool result. Nothing is stored and earlier reports are intact. After you free space, retry with the same key.
 - The image is about 160 MB smaller (roughly 300 MB instead of 460 MB). It no longer includes `pip` or `uv`, which removes their fixable scanner findings, and the app user can write only to `/data`, not to `/app`. Its `HOME` is now `/tmp`. If you run extra tools in the container that write under `/app`, point them at `/data` or `/tmp`.

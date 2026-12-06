@@ -5,7 +5,7 @@ install:
 	cd frontend && npm ci --userconfig=/dev/null
 
 dev:
-	uv run uvicorn kebivo.app:app --reload --no-access-log
+	uv run uvicorn kebivo.app:app --reload --no-access-log --no-proxy-headers
 
 db-upgrade:
 	uv run alembic upgrade head

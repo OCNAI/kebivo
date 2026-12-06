@@ -35,7 +35,7 @@ def _is_loopback_host(hostname: str | None) -> bool:
 
 PROXY_WARNING = (
     "Login limits and rate limits see one address for every client. "
-    "Set TRUSTED_PROXY_IPS to your proxy's address."
+    "List every proxy hop in TRUSTED_PROXY_IPS; appending proxies are supported."
 )
 
 
