@@ -42,6 +42,7 @@ audit:
 
 smoke:
 	bash scripts/container-smoke.sh
+	bash scripts/full-disk-check.sh kebivo:$${KEBIVO_VERSION:-local}
 
 # Acceptance suite (AC-01..AC-15, examples, canary sweep), online then offline.
 e2e:
