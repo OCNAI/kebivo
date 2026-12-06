@@ -178,6 +178,45 @@ def test_one_address_trying_many_emails_is_capped(tmp_path: Path) -> None:
     app.state.engine.dispose()
 
 
+def test_ipv6_login_limit_groups_addresses_in_one_64(tmp_path: Path) -> None:
+    _, app = make_client(tmp_path)
+    for index in range(LOGIN_SOURCE_LIMIT):
+        response = login_from(
+            app, f"2001:db8:1:2::{index + 1}", f"user{index}@example.test", "wrong"
+        )
+        assert response.status_code == 401
+    assert login_from(app, "2001:db8:1:2::ff", "other@example.test", "wrong").status_code == 429
+    assert login_from(app, "2001:db8:1:3::1", "other@example.test", "wrong").status_code == 401
+    app.state.engine.dispose()
+
+
+def test_appending_proxy_spoof_cannot_change_login_bucket(tmp_path: Path) -> None:
+    settings = Settings(
+        "Kebivo",
+        "test",
+        "test-secret-key-for-auth-tests-000000",
+        str(tmp_path / "proxy-login.db"),
+        allowed_origins=(ORIGIN,),
+        trusted_proxy_ips=("10.0.0.5",),
+    )
+    app = create_app(settings)
+    Base.metadata.create_all(app.state.engine)
+    proxy = TestClient(app, base_url=ORIGIN, client=("10.0.0.5", 50000))
+
+    def attempt(client_ip: str, spoof_ip: str, email: str) -> int:
+        return proxy.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "wrong"},
+            headers={"Origin": ORIGIN, "X-Forwarded-For": f"{spoof_ip}, {client_ip}"},
+        ).status_code
+
+    for index in range(LOGIN_SOURCE_LIMIT):
+        assert attempt("203.0.113.9", f"198.51.100.{index + 1}", f"user{index}@example.test") == 401
+    assert attempt("203.0.113.9", "203.0.113.10", "other@example.test") == 429
+    assert attempt("203.0.113.10", "198.51.100.1", "other@example.test") == 401
+    app.state.engine.dispose()
+
+
 def test_guessing_one_email_from_many_addresses_is_slowed(tmp_path: Path) -> None:
     _, app = make_client(tmp_path)
     for index in range(10):
