@@ -55,7 +55,7 @@ USER appuser
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s --start-interval=2s \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"
 ENTRYPOINT ["/usr/local/bin/kebivo-entrypoint"]
-CMD ["uvicorn", "kebivo.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["uvicorn", "kebivo.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-proxy-headers"]
 
 # Acceptance-suite runner (compose.e2e.yaml, scripts/e2e.sh): the runtime image
 # plus the dev extras, Node for the TypeScript example, curl, and the tests.
