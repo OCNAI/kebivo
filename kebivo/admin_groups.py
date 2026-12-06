@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -124,7 +124,7 @@ def _tag_rows(db: Session, ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         .order_by(Tag.slug, Tag.id)
     )
     for group_id, slug, name, default, submission, admin in rows:
-        result[group_id].append(
+        result[cast(str, group_id)].append(
             {
                 "slug": slug,
                 "name": name,
@@ -271,6 +271,9 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
     ).all()
     latest: dict[str, str] = {}
     for group_id, at, note_id in added:
+        group_id = cast(str, group_id)
+        at = cast(datetime, at)
+        note_id = cast(str, note_id)
         if group_id not in latest and _utc(at) >= since[group_id]:
             latest[group_id] = note_id
     notes = {

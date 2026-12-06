@@ -6,17 +6,17 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "alembic==1.16.1",
+  "alembic==1.20.1",
   "argon2-cffi==23.1.0",
   "cryptography==50.0.2",
-  "fastapi==0.143.3",
+  "fastapi==0.165.0",
   "httpx==0.28.1",
   "mcp==2.3.0",
   # Floor for GHSA-mf5v-w3w3-f6cg; mcp and fastapi pull it in unpinned.
   "opentelemetry-api>=1.45.2",
-  "sqlalchemy==2.0.41",
-  "starlette==1.8.0",
-  "uvicorn[standard]==0.34.2",
+  "sqlalchemy==2.1.9",
+  "starlette==1.10.0",
+  "uvicorn[standard]==0.54.0",
 ]
 
 [project.optional-dependencies]

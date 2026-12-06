@@ -8,7 +8,7 @@ Kebivo itself is licensed under Apache-2.0 (the `LICENSE` file in the repository
 
 **Packages flagged for review: 1.**
 
-## Python runtime packages (46)
+## Python runtime packages (45)
 
 | Package | License | Apache-2.0 |
 | --- | --- | --- |
@@ -24,7 +24,6 @@ Kebivo itself is licensed under Apache-2.0 (the `LICENSE` file in the repository
 | click | BSD-3-Clause | Compatible |
 | cryptography | Apache-2.0 OR BSD-3-Clause | Compatible |
 | fastapi | MIT | Compatible |
-| greenlet | MIT AND PSF-2.0 | Compatible |
 | h11 | MIT | Compatible |
 | httpcore | BSD-3-Clause | Compatible |
 | httpcore2 | BSD-3-Clause | Compatible |
