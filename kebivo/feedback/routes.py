@@ -10,13 +10,18 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.concurrency import run_in_threadpool
 
 from kebivo.auth import _peer_ip
-from kebivo.errors import IDEMPOTENCY_CONFLICT_MESSAGE, error_response
+from kebivo.errors import (
+    IDEMPOTENCY_CONFLICT_MESSAGE,
+    STORAGE_FULL_RETRY_MESSAGE,
+    error_response,
+)
 from kebivo.feedback.ingest import (
     InvalidIdempotencyKey,
     InvalidSubmission,
     NotAuthorized,
     RateLimited,
     StorageBusy,
+    StorageFull,
     ingest,
 )
 from kebivo.feedback.schemas import CorrectionSubmission, GapSubmission
@@ -187,6 +192,8 @@ def install_feedback_routes(app: FastAPI) -> None:
                 detail="Feedback storage busy; retry with the same idempotency key",
                 headers={"Retry-After": "1"},
             ) from None
+        except StorageFull:
+            raise HTTPException(status_code=507, detail=STORAGE_FULL_RETRY_MESSAGE) from None
         except IdempotencyConflict:
             raise HTTPException(status_code=409, detail=IDEMPOTENCY_CONFLICT_MESSAGE) from None
         if request.app.state.worker is not None:

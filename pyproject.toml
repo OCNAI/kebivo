@@ -24,13 +24,13 @@ dev = [
   "aiosmtpd==1.4.6",
   "langchain-core==1.7.0",
   "kebivo-client",
-  "mypy==1.15.0",
-  "pytest==8.3.5",
-  "ruff==0.11.8",
+  "mypy==1.20.2",
+  "pytest==9.0.3",
+  "ruff==0.17.6",
 ]
 
 [build-system]
-requires = ["hatchling==1.27.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]

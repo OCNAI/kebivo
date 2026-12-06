@@ -8,6 +8,9 @@ COPY frontend/ ./
 COPY config/project.json /build/config/project.json
 RUN npm run build
 
+# uv installs the locked dependencies at build time; the runtime image does not carry it.
+FROM ghcr.io/astral-sh/uv:0.13.1 AS uv-binary
+
 FROM python:3.12-slim AS kebivo-runtime
 # The base image can lag Debian security fixes; install them at build time.
 RUN apt-get update \
@@ -38,15 +41,17 @@ COPY migrations ./migrations
 COPY scripts/sqlite_maintenance.py ./scripts/sqlite_maintenance.py
 COPY alembic.ini ./alembic.ini
 COPY config ./config
-COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
-RUN uv sync --frozen --no-dev --no-install-project
+# Nothing at runtime installs packages: drop pip and leave no uv binary or cache behind.
+RUN --mount=from=uv-binary,source=/uv,target=/usr/local/bin/uv \
+    uv sync --frozen --no-dev --no-install-project --no-cache \
+    && python -m pip uninstall --yes --quiet pip
 
 COPY --from=frontend-build /build/frontend/dist ./frontend/dist
 COPY docker/entrypoint.sh /usr/local/bin/kebivo-entrypoint
 RUN chmod +x /usr/local/bin/kebivo-entrypoint \
     && mkdir -p /data \
-    && useradd --system --uid 10001 --home-dir /app appuser \
-    && chown -R appuser:appuser /app /data
+    && useradd --system --uid 10001 --home-dir /tmp --no-create-home appuser \
+    && chown appuser:appuser /data
 
 ENV PATH="/app/.venv/bin:$PATH"
 VOLUME ["/data"]
@@ -63,6 +68,7 @@ FROM node:24-slim AS node-binary
 
 FROM kebivo-runtime AS e2e
 USER root
+COPY --from=uv-binary /uv /usr/local/bin/uv
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
