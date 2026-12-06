@@ -14,6 +14,11 @@ IDEMPOTENCY_CONFLICT_MESSAGE = (
     "This Idempotency-Key was already used with different content. "
     "Send a new key, or leave the header off."
 )
+STORAGE_FULL_RETRY_MESSAGE = (
+    "Kebivo's disk is full; free space on the /data volume, "
+    "then retry with the same idempotency key"
+)
+STORAGE_FULL_MESSAGE = "Kebivo's disk is full; free space on the /data volume, then retry"
 
 
 def error_response(
@@ -50,6 +55,7 @@ def _code(status: int) -> str:
         422: "validation_error",
         429: "rate_limited",
         500: "internal_error",
+        507: "storage_full",
     }.get(status, f"http_{status}")
 
 

@@ -49,16 +49,28 @@ class StorageBusy(Exception):
     """The feedback transaction could not acquire SQLite's writer lock."""
 
 
-def _sqlite_busy(exc: OperationalError) -> bool:
+class StorageFull(Exception):
+    """SQLite could not write because the data volume is full."""
+
+
+def _sqlite_error(exc: OperationalError, codes: set[int], messages: set[str]) -> bool:
     original = exc.orig
     if not isinstance(original, sqlite3.OperationalError):
         return False
     code = getattr(original, "sqlite_errorcode", None)
-    return (
-        (code & 0xFF) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
-        if code
-        else str(original).lower() in {"database is locked", "database table is locked"}
+    return (code & 0xFF) in codes if code else str(original).lower() in messages
+
+
+def _sqlite_busy(exc: OperationalError) -> bool:
+    return _sqlite_error(
+        exc,
+        {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED},
+        {"database is locked", "database table is locked"},
     )
+
+
+def _sqlite_full(exc: OperationalError) -> bool:
+    return _sqlite_error(exc, {sqlite3.SQLITE_FULL}, {"database or disk is full"})
 
 
 async def ingest(
@@ -132,6 +144,8 @@ async def ingest(
                         submitted_via=submitted_via,
                     )
             except OperationalError as exc:
+                if _sqlite_full(exc):
+                    raise StorageFull from exc
                 if not _sqlite_busy(exc):
                     raise
                 if attempt == 1:
@@ -151,5 +165,6 @@ __all__ = [
     "NotAuthorized",
     "RateLimited",
     "StorageBusy",
+    "StorageFull",
     "ingest",
 ]
