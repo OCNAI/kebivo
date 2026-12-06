@@ -40,8 +40,9 @@ if grep -qx '## Unreleased' CHANGELOG.md; then
   exit 2
 fi
 top_heading="$(grep -m1 '^## ' CHANGELOG.md || true)"
-if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-  echo "CHANGELOG.md must start with ## $version — YYYY-MM-DD; found: ${top_heading:-none}" >&2
+if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+   ! python3 -c 'from datetime import date; import sys; date.fromisoformat(sys.argv[1])' "${top_heading##* — }" >/dev/null 2>&1; then
+  echo "CHANGELOG.md must start with ## $version — a valid YYYY-MM-DD date; found: ${top_heading:-none}" >&2
   exit 2
 fi
 
