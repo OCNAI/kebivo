@@ -162,6 +162,27 @@ def test_sqlite_busy_retry_replays_once_and_exhaustion_is_503(
     assert counts(app) == before
 
 
+def test_full_disk_is_a_clear_507_without_a_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, app, _, token = setup(tmp_path)
+    attempts = 0
+
+    def disk_full(*args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        raise OperationalError("INSERT", {}, sqlite3.OperationalError("database or disk is full"))
+
+    monkeypatch.setattr("kebivo.feedback.routes.submit_feedback", disk_full)
+    before = counts(app)
+    response = post(client, token, {"event_type": "knowledge_gap", "question": "Full"}, "full-1")
+    assert response.status_code == 507 and attempts == 1
+    error = response.json()["error"]
+    assert error["code"] == "storage_full"
+    assert "free space on the /data volume" in error["message"]
+    assert counts(app) == before
+
+
 def test_readiness_backlog_tracks_pending_and_drain(tmp_path: Path) -> None:
     client, app, _, token = setup(tmp_path)
     app.state.worker = None
