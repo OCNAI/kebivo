@@ -25,6 +25,9 @@
 - A rejected report now names the field: a blank `question` gives `field: "question"` in `details.fields` over REST (it was `""`) and over MCP (it was `null`). Project API errors use the standard error body with `request_id`, and `project_not_found` adds `details.hint` saying to list projects with `GET /api/v1/projects` and use an `id` from there. Error codes are unchanged.
 - **Settings** says how to set a value: `docker run -e` or `--env-file`, or `.env` with Docker Compose, then restart the container. It links to the configuration reference.
 - The Python SDK README explains that the client is synchronous and shows how async apps call it with `asyncio.to_thread`.
+- Five failed sign-ins now lock one e-mail on one IP address for 15 minutes, not the account everywhere, so one address that only knows the administrator's e-mail can no longer keep them out. Twenty failures from one address lock that address. Failures for one e-mail from many addresses add a delay of up to 60 seconds between attempts, which an attacker with many addresses can keep up; an address that signed in to that e-mail in the last 30 days skips it. Parallel sign-in requests can no longer slip past the limit together. A throttled sign-in returns `429` with `Retry-After`, and the sign-in page says how long to wait. See [administrator access](docs/self-hosting.md#administrator-access).
+- Opening Kebivo at a plain-HTTP LAN address, such as `http://192.168.1.20:8000`, now tells you what works: an HTTPS reverse proxy, or an SSH or VPN tunnel to `127.0.0.1`. The startup error for an `http://` origin in `ALLOWED_ORIGINS` says the same. The self-hosting guide has a new [tunnel section](docs/self-hosting.md#no-certificate-use-a-tunnel) with an `ssh -L` example, and its Nginx example sets `Strict-Transport-Security`.
+- Email delivery gives up on a stalled DNS lookup after 5 seconds and retries later, as webhooks already did.
 
 ## 0.5.1 — 2026-11-28
 
