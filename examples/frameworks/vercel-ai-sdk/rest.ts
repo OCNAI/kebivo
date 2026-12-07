@@ -17,6 +17,7 @@
 //     node rest.ts "How do I reset my corporate VPN?"
 
 import { createHash, randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { openai } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { isStepCount, streamText, tool, type LanguageModel, type ToolSet } from 'ai';
@@ -103,7 +104,7 @@ export async function chat(
     stopWhen: isStepCount(3),
     // The AI SDK awaits onEnd before it closes the stream, so the report is sent
     // before the response ends. If Kebivo is down, closing waits for the timeout.
-    onEnd: async ({ steps, text }) => {
+    onEnd: async ({ steps }) => {
       // Count only retrieval results. Output from other tools (a calculator, a
       // weather lookup) is not a source for the answer.
       const sources = steps
@@ -112,18 +113,22 @@ export async function chat(
         .flatMap(result => result.output);
       if (sources.length > 0) return;
       reported = await reportToKebivo(
-        { question, previous_answer: text, conversation_id: conversationId, tags: ['no-sources'] },
+        // All steps' text, so a preamble such as "Let me check." before the
+        // search stays in the answer the user saw.
+        { question, previous_answer: steps.map(step => step.text).join(''), conversation_id: conversationId, tags: ['no-sources'] },
         `no-sources:${messageId}`,
       );
     },
   });
-  // In a Next.js route handler, return result.toUIMessageStreamResponse() instead.
+  // In a Next.js route handler, call result.consumeStream() without await, then
+  // return result.toUIMessageStreamResponse(), so onEnd runs on a disconnect too.
   await result.consumeStream();
   return { answer: await result.text, reported };
 }
 
-// Run as a script, not when rest.test.ts imports this file.
-if (process.argv[1] === import.meta.filename) {
+// Run as a script, not when rest.test.ts imports this file. realpathSync makes
+// a symlinked path match too.
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   if (!process.env.KEBIVO_TOKEN) {
     console.error('Set KEBIVO_TOKEN to a Kebivo project token');
     process.exit(2);

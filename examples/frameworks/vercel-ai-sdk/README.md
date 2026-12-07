@@ -21,7 +21,8 @@ model:
 - **No sources.** The `onEnd` callback of `streamText` (called `onFinish` before
   AI SDK 7) collects the `searchDocs` results from every step. Results from
   other tools do not count as sources. When the search returned nothing, it
-  sends a `knowledge_gap` with the answer the user saw and the tag
+  sends a `knowledge_gap` with the answer the user saw (the text of all
+  steps, so a "Let me check." before the search is kept) and the tag
   `no-sources`.
 - **Thumbs-down.** `reportThumbsDown()` sends the question, the rated answer as
   `previous_answer`, the `conversation_id` and the tag `thumbs-down`.
@@ -54,12 +55,16 @@ complete. Failures are logged.
 
 `npm test` runs [`rest.test.ts`](rest.test.ts) with a scripted model and no API
 key: the model calls `searchDocs` and a calculator tool in the same step, and
-the test checks that only `searchDocs` results count as sources.
+the test checks that only `searchDocs` results count as sources and that the
+report's `previous_answer` holds the text of both steps.
 
 In a Next.js app:
 
-- Chat route: pass the same `onEnd` to `streamText` and return
+- Chat route: pass the same `onEnd` to `streamText`, call
+  `result.consumeStream();` (no `await`), and return
   `result.toUIMessageStreamResponse()`. Use your message ID for the key.
+  `consumeStream()` reads the stream to the end on the server, so `onEnd`
+  still runs and reports when the browser disconnects mid-answer.
 - 👎 route: take only the message ID from the request. Load that turn from
   your own store with a lookup scoped to the signed-in user or their
   conversation, and return an error for a missing ID or one they do not own.
