@@ -416,7 +416,7 @@ Kebivo stores it as `unverified`. It never changes your knowledge base: a person
 
 ## After submission
 
-Track the event in the admin inbox (`/inbox`), where it appears in a feedback group. Delivery status for each destination is in the delivery log (`/deliveries`). Webhook receivers get the [versioned payload](destinations.md#webhook-payload-and-verification), and [`examples/webhook_receiver.py`](../examples/webhook_receiver.py) shows how to verify it.
+Track the event in the admin inbox (`/inbox`), where it appears in a feedback group. Delivery status for each destination is in the delivery log (`/deliveries`). Webhook receivers get the [versioned 1.1 payload](destinations.md#webhook-payload-and-verification), whose `reopened` boolean marks the report that reopened a resolved group; [`examples/webhook_receiver.py`](../examples/webhook_receiver.py) shows how to verify it.
 
 Kebivo does not serve an OpenAPI document or interactive API docs. For agent prompts that decide when to report, start from [`examples/agent-instructions.md`](../examples/agent-instructions.md).
 
