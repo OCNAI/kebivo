@@ -39,11 +39,15 @@ function LastRealReport({ at }: { at?: string | null }) {
 }
 
 // An expired token looks like a quiet inbox; warn a week ahead.
+function expiryWarning(expiresAt: string) {
+  const left = new Date(expiresAt).getTime() - Date.now();
+  const days = Math.ceil(left / DAY_MS);
+  return left > 7 * DAY_MS ? null : left <= 0 ? 'Expired' : `Expires in ${days} ${days === 1 ? 'day' : 'days'}`;
+}
 function TokenExpiry({ token }: { token: Token }) {
   if (!token.expires_at) return <>Never</>;
-  const left = new Date(token.expires_at).getTime() - Date.now();
-  const days = Math.ceil(left / DAY_MS);
-  return <>{date(token.expires_at)}{!token.revoked_at && left <= 7 * DAY_MS && <span className="badge expiry-warning">{left <= 0 ? 'Expired' : `Expires in ${days} ${days === 1 ? 'day' : 'days'}`}</span>}</>;
+  const warning = token.revoked_at ? null : expiryWarning(token.expires_at);
+  return <>{date(token.expires_at)}{warning && <span className="badge expiry-warning">{warning}</span>}</>;
 }
 
 function retryWait(seconds: number | null) {
