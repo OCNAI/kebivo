@@ -31,6 +31,31 @@ def test_reopening_report_is_returned_even_past_the_first_page(tmp_path: Path) -
     app.state.engine.dispose()
 
 
+def test_merge_keeps_target_reopening_report(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    target = _group(client, project["id"], token)
+    _resolve(client, target)
+    canada_event = post(client, token, QUESTION).json()["event_id"]
+
+    source_event = post(client, token, OTHER).json()["event_id"]
+    source = client.get(f"/api/v1/admin/feedback/{source_event}").json()["group"]["id"]
+    _resolve(client, source)
+    student_event = post(client, token, OTHER).json()["event_id"]
+
+    path = f"/api/v1/admin/groups/{target}"
+    assert client.get(path).json()["reopened"]["report"]["event_id"] == canada_event
+    merged = client.post(
+        f"{path}/merge",
+        json={"source_group_ids": [source]},
+        headers=write_headers(client),
+    )
+    assert merged.status_code == 200, merged.text
+    report = client.get(path).json()["reopened"]["report"]
+    assert report["event_id"] == canada_event != student_event
+    assert report["question_excerpt"] == QUESTION["question"]
+    app.state.engine.dispose()
+
+
 def test_resolved_group_reports_project_traffic_since_the_resolve(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     group_id = _group(client, project["id"], token)

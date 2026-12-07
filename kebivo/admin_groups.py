@@ -204,6 +204,15 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
             FeedbackGroupMember.group_id == group_id,
             FeedbackGroupMember.triggered_reopen.is_(True),
             FeedbackGroupMember.added_at >= since,
+            select(FeedbackGroupHistory.id)
+            .where(
+                FeedbackGroupHistory.group_id == group_id,
+                FeedbackGroupHistory.origin_group_id.is_(None),
+                FeedbackGroupHistory.action == "occurrence_added",
+                func.json_extract(FeedbackGroupHistory.details_json, "$.event_id")
+                == FeedbackGroupMember.event_id,
+            )
+            .exists(),
         )
         .order_by(FeedbackGroupMember.added_at.desc(), FeedbackEvent.id.desc())
         .limit(1)
