@@ -9,7 +9,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const now = Date.now();
 const daysAgo = (days: number) => new Date(now - days * 86400000).toISOString();
-const base = { project: { id: 'p1', name: 'Support', slug: 'support' }, event_type: 'knowledge_gap', tags: [], occurrence_count: 3, first_seen_at: daysAgo(10), last_seen_at: daysAgo(1), delivery_summary: { delivered: 0, in_progress: 0, failed: 0 } };
+const base = { project: { id: 'p1', name: 'Support', slug: 'support' }, event_type: 'knowledge_gap', tags: [], occurrence_count: 3, first_seen_at: daysAgo(10), last_seen_at: daysAgo(5), delivery_summary: { delivered: 0, in_progress: 0, failed: 0 } };
 const quiet = { ...base, id: 'g1', representative: { event_id: 'e1', question_excerpt: 'Do you ship to Canada?' }, status: 'resolved', resolved_at: daysAgo(3), reopened: null, resolution_note: { id: 'n1', body: 'Added Canada to the FAQ' } };
 const back = { ...base, id: 'g2', representative: { event_id: 'e2', question_excerpt: 'Can I return an item?' }, status: 'open', resolved_at: null, reopened: { reopened_at: daysAgo(1), resolved_at: '2026-11-10T12:00:00Z', new_occurrences: 2 }, resolution_note: null };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -61,6 +61,29 @@ describe('whether a fix worked', () => {
     expect(container.querySelector('button[aria-label="Remove reopened filter"]')).not.toBeNull();
     // The existing status toggles are unchanged.
     expect([...container.querySelectorAll('.status-toggle')].map(button => button.textContent)).toEqual(['Open 1', 'In progress 0', 'Resolved 1', 'Dismissed 0', 'Reopened 1']);
+  });
+
+  it('uses neutral copy when a report is merged into a resolved group in the inbox and detail', async () => {
+    const merged = { ...quiet, last_seen_at: daysAgo(1), reports_since_resolved: 2 };
+    globalThis.fetch = vi.fn(async input => {
+      const url = String(input);
+      if (url.endsWith('/projects?limit=100')) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes('/admin/groups/summary')) return new Response(JSON.stringify({ total_groups: 1, total_events: 4, groups_by_status: { resolved: 1 }, reopened: 0, top_open_gaps: [] }));
+      if (url.includes('/admin/groups?')) return new Response(JSON.stringify({ items: [merged], next_cursor: null }));
+      if (url.endsWith('/admin/groups/g1')) return new Response(JSON.stringify({ ...merged, notes: [] }));
+      return new Response(JSON.stringify({ items: [], next_cursor: null }));
+    }) as typeof fetch;
+    window.history.replaceState({}, '', '/inbox');
+    await act(async () => { root.render(<Inbox path="/inbox" navigate={() => {}} />); await tick(); });
+    const followUps = [...container.querySelectorAll('.follow-up')].map(node => node.textContent ?? '');
+    expect(followUps.length).toBeGreaterThanOrEqual(2); // table row and responsive card
+    expect(followUps.every(text => text.includes('A report was added to this group after it was resolved. Review this group before deciding whether the fix held.'))).toBe(true);
+    expect(followUps.join(' ')).not.toMatch(/no new occurrences|other report/i);
+
+    await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await tick(); });
+    const detailFollowUp = container.querySelector('.follow-up')?.textContent ?? '';
+    expect(detailFollowUp).toContain('A report was added to this group after it was resolved. Review this group before deciding whether the fix held.');
+    expect(detailFollowUp).not.toMatch(/no new occurrences|other report/i);
   });
 
   it('links the 7-day tiles to the filtered inbox', async () => {
