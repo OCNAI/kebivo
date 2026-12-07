@@ -10,7 +10,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Integer, and_, case, distinct, func, or_, select, text
+from sqlalchemy import DateTime, Integer, and_, bindparam, case, distinct, func, or_, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -197,26 +197,21 @@ def _reopened() -> ColumnElement[bool]:
 
 def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
     """The newest report that reopened the group, wherever it falls in the occurrence pages."""
-    event = db.scalar(
-        select(FeedbackEvent)
-        .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
-        .where(
-            FeedbackGroupMember.group_id == group_id,
-            FeedbackGroupMember.triggered_reopen.is_(True),
-            FeedbackGroupMember.added_at >= since,
-            select(FeedbackGroupHistory.id)
-            .where(
-                FeedbackGroupHistory.group_id == group_id,
-                FeedbackGroupHistory.origin_group_id.is_(None),
-                FeedbackGroupHistory.action == "occurrence_added",
-                func.json_extract(FeedbackGroupHistory.details_json, "$.event_id")
-                == FeedbackGroupMember.event_id,
-            )
-            .exists(),
-        )
-        .order_by(FeedbackGroupMember.added_at.desc(), FeedbackEvent.id.desc())
-        .limit(1)
+    # CROSS JOIN keeps indexed target history outermost, with one member lookup per event.
+    opener_id = db.scalar(
+        text(
+            "SELECT m.event_id FROM feedback_group_history AS h "
+            "CROSS JOIN feedback_group_members AS m "
+            "WHERE h.group_id = :group_id AND h.origin_group_id IS NULL "
+            "AND h.action = 'occurrence_added' "
+            "AND m.event_id = json_extract(h.details_json, '$.event_id') "
+            "AND m.group_id = :group_id AND m.triggered_reopen = 1 "
+            "AND m.added_at >= :since "
+            "ORDER BY m.added_at DESC, m.event_id DESC LIMIT 1"
+        ).bindparams(bindparam("since", type_=DateTime(timezone=True))),
+        {"group_id": group_id, "since": since},
     )
+    event = db.get(FeedbackEvent, opener_id) if opener_id else None
     if event is None:
         return None
     return {

@@ -1,5 +1,6 @@
 """A fix that held reads differently from reporting that stopped, and real data comes first."""
 
+from datetime import datetime
 from pathlib import Path
 
 from kebivo.tests.test_feedback_submission import post, setup
@@ -53,6 +54,55 @@ def test_merge_keeps_target_reopening_report(tmp_path: Path) -> None:
     report = client.get(path).json()["reopened"]["report"]
     assert report["event_id"] == canada_event != student_event
     assert report["question_excerpt"] == QUESTION["question"]
+    app.state.engine.dispose()
+
+
+def test_merge_newer_source_report_into_resolved_target(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    target = _group(client, project["id"], token)
+    source_event = post(client, token, OTHER).json()["event_id"]
+    source = client.get(f"/api/v1/admin/feedback/{source_event}").json()["group"]["id"]
+    _resolve(client, target, "Added Canada to the shipping page")
+    newer_event = post(client, token, OTHER).json()["event_id"]
+    path = f"/api/v1/admin/groups/{target}"
+    assert (
+        client.post(
+            f"{path}/merge", json={"source_group_ids": [source]}, headers=write_headers(client)
+        ).status_code
+        == 200
+    )
+
+    row = next(
+        item
+        for item in client.get("/api/v1/admin/groups", params={"status": "resolved"}).json()[
+            "items"
+        ]
+        if item["id"] == target
+    )
+    detail = client.get(path).json()
+    for item in (row, detail):
+        assert item["status"] == "resolved"
+        assert item["reports_since_resolved"] == 1
+        assert datetime.fromisoformat(item["last_seen_at"]) > datetime.fromisoformat(
+            item["resolved_at"]
+        )
+        assert item["occurrence_count"] == 3
+    assert newer_event in {item["id"] for item in client.get(f"{path}/events").json()["items"]}
+    app.state.engine.dispose()
+
+
+def test_split_target_opener_removes_reopening_report(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    target = _group(client, project["id"], token)
+    _resolve(client, target)
+    opener = post(client, token, QUESTION).json()["event_id"]
+    path = f"/api/v1/admin/groups/{target}"
+    assert client.get(path).json()["reopened"]["report"]["event_id"] == opener
+    split = client.post(
+        f"{path}/split", json={"event_ids": [opener]}, headers=write_headers(client)
+    )
+    assert split.status_code == 201, split.text
+    assert client.get(path).json()["reopened"]["report"] is None
     app.state.engine.dispose()
 
 
