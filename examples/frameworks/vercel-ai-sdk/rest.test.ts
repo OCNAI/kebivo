@@ -12,11 +12,14 @@ const usage = {
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 };
 
-// Step 1 calls the calculator and searchDocs; step 2 answers.
+// Step 1 says "Let me check." and calls the calculator and searchDocs; step 2 answers.
 function scriptedModel(searchQuery: string) {
   let step = 0;
   const steps = [
     [
+      { type: 'text-start', id: 't0' },
+      { type: 'text-delta', id: 't0', delta: 'Let me check. ' },
+      { type: 'text-end', id: 't0' },
       { type: 'tool-call', toolCallId: 'c1', toolName: 'calculator', input: '{"expression":"6*7"}' },
       { type: 'tool-call', toolCallId: 'c2', toolName: 'searchDocs', input: JSON.stringify({ query: searchQuery }) },
       { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
@@ -40,7 +43,7 @@ const calculator = tool({
 });
 
 const realFetch = globalThis.fetch;
-let sent: { tags: string[] }[] = [];
+let sent: { tags: string[]; previous_answer?: string }[] = [];
 beforeEach(() => {
   sent = [];
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
@@ -59,6 +62,8 @@ test('reports when searchDocs finds nothing, even if another tool returned outpu
   });
   assert.equal(result.reported, 202);
   assert.deepEqual(sent.map(report => report.tags), [['no-sources']]);
+  // The report keeps the text of every step, not just the last one.
+  assert.equal(sent[0].previous_answer, 'Let me check. Here is my answer.');
 });
 
 test('does not report when searchDocs found a note', async () => {
