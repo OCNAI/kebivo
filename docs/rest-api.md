@@ -33,6 +33,8 @@ An administrator can send a sample gap with `POST /api/v1/projects/{project_id}/
 
 `GET /api/v1/projects/{project_id}/first-report` tells an administrator whether the project has received a real report. It needs the admin session; project bearer tokens receive 401. It returns `count` and `latest` (`received_at`, `token_name`, `group_id`, or `null` when there are none). Events tagged `kebivo-test` are not counted.
 
+Project responses include `last_real_report_at`, when the project last received a report that was not a test event, or `null` if it never has. It is always `null` for sample projects. The dashboard shows it as **Last real report 9 days ago**, so a quiet inbox caused by a revoked token or a changed `KEBIVO_URL` is easier to spot. The token table shows each token's expiry and a warning chip in its last 7 days.
+
 ## Request
 
 ```bash

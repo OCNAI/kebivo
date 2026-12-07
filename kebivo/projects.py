@@ -264,6 +264,19 @@ def _encode_cursor(project: Project) -> str:
     return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
 
 
+def _last_real_report_at(project: Project, db: Session) -> str | None:
+    """When the project last received a report that was not a "Send test event" event."""
+    if project.is_sample:
+        return None
+    latest = db.scalar(
+        select(FeedbackEvent.created_at)
+        .where(FeedbackEvent.project_id == project.id, ~is_test_event())
+        .order_by(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc())
+        .limit(1)
+    )
+    return _iso_utc(latest) if latest is not None else None
+
+
 def _serialize(project: Project, db: Session) -> dict[str, Any]:
     tags = db.scalars(select(Tag).where(Tag.project_id == project.id).order_by(Tag.slug)).all()
     return {
@@ -280,6 +293,7 @@ def _serialize(project: Project, db: Session) -> dict[str, Any]:
             {"id": tag.id, "name": tag.name, "slug": tag.slug, "is_default": tag.is_default}
             for tag in tags
         ],
+        "last_real_report_at": _last_real_report_at(project, db),
         "created_at": project.created_at.isoformat(),
         "updated_at": project.updated_at.isoformat(),
     }
