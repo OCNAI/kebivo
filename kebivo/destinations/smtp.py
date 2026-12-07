@@ -104,11 +104,16 @@ def _mail(message: dict[str, Any], config: dict[str, Any]) -> EmailMessage:
     mail = EmailMessage(policy=SMTP)
     mail["From"] = config["from"]
     mail["To"] = ", ".join(config["to"])
-    subject = f"[{label}] {_header(project)} — {_header(question)[:60]}"
+    subject = f"[{label}] "
+    if message.get("reopened") is True:
+        subject += "Came back after you resolved it — "
+    subject += f"{_header(project)} — {_header(question)[:60]}"
     mail["Subject"] = f"[TEST] {subject}" if test else subject
     mail["Message-ID"] = f"<{delivery_id}@feedback.local>"
     mail["X-Feedback-Delivery-Id"] = delivery_id
     lines = []
+    if message.get("reopened") is True:
+        lines.append("Came back after you resolved it.")
     if test:
         lines.append("This is a test message")
     lines.extend(

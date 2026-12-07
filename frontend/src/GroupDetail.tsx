@@ -391,6 +391,14 @@ export function GroupDetail({
             );
           })}
           {!events.length && <p>No occurrences found.</p>}
+          {/* Directly under the list, so it stays next to the occurrences on narrow screens too. */}
+          {more && <button className="quiet-button load-more-occurrences" onClick={async () => {
+            try {
+              const page = await apiRequest<{ items: Event[]; next_cursor: string | null }>(`admin/groups/${groupId}/events?cursor=${encodeURIComponent(more)}`);
+              setEvents(current => [...current, ...page.items]);
+              setMore(page.next_cursor);
+            } catch (e) { setError(e instanceof Error ? e.message : "Could not load occurrences."); }
+          }}>Load more occurrences</button>}
         </section>
         </div><div className="group-detail-curation"><div className="panel">
           <section aria-labelledby="admin-notes-title">
@@ -475,13 +483,6 @@ export function GroupDetail({
           </details>
         </div>
         </div></div>
-        {more && <div className="group-detail-main"><button className="quiet-button" onClick={async () => {
-          try {
-            const page = await apiRequest<{ items: Event[]; next_cursor: string | null }>(`admin/groups/${groupId}/events?cursor=${encodeURIComponent(more)}`);
-            setEvents(current => [...current, ...page.items]);
-            setMore(page.next_cursor);
-          } catch (e) { setError(e instanceof Error ? e.message : "Could not load occurrences."); }
-        }}>Load more occurrences</button></div>}
         <section>
           <h2>Group history</h2>
           {historyRuns.map((run, index) => run.length > 1 ? (

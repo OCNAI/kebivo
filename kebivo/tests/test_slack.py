@@ -2,16 +2,21 @@
 
 import asyncio
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from kebivo.destinations.base import SlackAdapter
 from kebivo.destinations.payload import test_payload as make_test_payload
 from kebivo.destinations.validation import ConfigError, validate_config
+from kebivo.models import FeedbackEvent
 from kebivo.settings import Settings, SettingsError
+from kebivo.tests.test_feedback_submission import post, setup
 from kebivo.tests.test_projects import make_client, write_headers
-from kebivo.worker.runner import send_destination
+from kebivo.worker.runner import Worker, send_destination
 
 URL = "https://hooks.slack.com/services/T123/B456/secret-canary"
 
@@ -123,6 +128,17 @@ def test_slack_block_kit_and_checked_sender(monkeypatch: Any) -> None:
     assert body["blocks"][2]["elements"][0]["url"] == "https://kebivo.test/inbox/groups/group-one"
     assert "blocks" in body and "feedback" not in body
 
+    message["reopened"] = True
+    assert asyncio.run(send_destination(destination, message, settings)).outcome == "success"
+    reopened = sent[-1][2]
+    assert reopened["text"] == "Came back after you resolved it"
+    assert reopened["blocks"][0] == {
+        "type": "context",
+        "elements": [{"type": "plain_text", "text": "Came back after you resolved it"}],
+    }
+    assert reopened["blocks"][1:] == body["blocks"]
+    message["reopened"] = False
+
     no_link = Settings("Kebivo", "test", None, ":memory:")
     assert asyncio.run(send_destination(destination, message, no_link)).outcome == "success"
     assert len(sent[-1][2]["blocks"]) == 2
@@ -137,6 +153,72 @@ def test_slack_block_kit_and_checked_sender(monkeypatch: Any) -> None:
     fields = sent[-1][2]["blocks"][1]["fields"]
     assert fields[0]["text"] == "Project: " + "p" * 1990 + "…"
     assert fields[1]["text"] == "Tags: " + "t" * 1993 + "…"
+
+
+def test_reopened_group_slack_delivery_to_local_receiver(tmp_path: Path) -> None:
+    received: list[dict[str, Any]] = []
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    client, app, project, token = setup(tmp_path)
+    try:
+        headers = write_headers(client)
+        assert client.patch(
+            f"/api/v1/projects/{project['id']}",
+            json={"settings": {"deduplication": {"mode": "exact"}}},
+            headers=headers,
+        ).is_success
+        report = {"event_type": "knowledge_gap", "question": "Where is the guide?"}
+        first_id = post(client, token, report).json()["event_id"]
+        group_id = client.get(f"/api/v1/admin/feedback/{first_id}").json()["group"]["id"]
+        worker = Worker(app.state.session_factory, app.state.settings)
+        adapter = SlackAdapter()
+
+        async def deliver(event_id: str, reopened: bool) -> None:
+            with app.state.session_factory() as db:
+                event = db.get(FeedbackEvent, event_id)
+                assert event is not None
+                message = worker._event_message(db, event_id, event)
+            assert message["reopened"] is reopened
+            result = await adapter.send(
+                message,
+                {"allow_private_network": True},
+                {"url": f"http://127.0.0.1:{server.server_port}/slack"},
+                timeout=3,
+            )
+            assert result.outcome == "success"
+
+        asyncio.run(deliver(first_id, False))
+        assert client.patch(
+            f"/api/v1/admin/groups/{group_id}", json={"status": "resolved"}, headers=headers
+        ).is_success
+        second_id = post(client, token, report).json()["event_id"]
+        asyncio.run(deliver(second_id, True))
+        assert [body["text"] for body in received] == [
+            "New Kebivo feedback",
+            "Came back after you resolved it",
+        ]
+        assert received[0]["blocks"][0]["text"]["text"] == report["question"]
+        assert received[1]["blocks"][0]["elements"][0]["text"] == (
+            "Came back after you resolved it"
+        )
+        assert received[1]["blocks"][1] == received[0]["blocks"][0]
+        assert received[1]["blocks"][2]["fields"][2]["text"] == "Occurrences: 2"
+    finally:
+        app.state.engine.dispose()
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 def test_public_url_requires_https_origin() -> None:

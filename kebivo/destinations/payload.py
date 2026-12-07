@@ -21,6 +21,7 @@ def payload_v1(
     occurrence_count: int = 1,
     conversation_id: str | None = None,
     source_event_id: str | None = None,
+    reopened: bool = False,
     test: bool = False,
 ) -> dict[str, Any]:
     # 1.1 adds the reporter's own trace IDs; user_reference never leaves Kebivo.
@@ -40,6 +41,7 @@ def payload_v1(
         },
         "tags": tags,
         "occurrence_count": occurrence_count,
+        "reopened": reopened,
         "created_at": created_at.replace(tzinfo=created_at.tzinfo or UTC).isoformat(),
         "test": test,
     }

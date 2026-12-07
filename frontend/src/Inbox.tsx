@@ -2,7 +2,7 @@ import React from 'react';
 import { apiRequest } from './api';
 import { FirstRunEmpty, SampleBadge } from './FirstRun';
 
-type FollowUpInfo = { status: string; resolved_at?: string | null; reopened?: { reopened_at: string; resolved_at: string | null; new_occurrences: number } | null; resolution_note?: { id: string; body: string } | null };
+type FollowUpInfo = { status: string; project?: { id: string }; resolved_at?: string | null; last_seen_at?: string | null; reopened?: { reopened_at: string; resolved_at: string | null; new_occurrences: number; report?: { event_id: string; question_excerpt: string; received_at: string } | null } | null; resolution_note?: { id: string; body: string } | null; reports_since_resolved?: number | null };
 type Group = FollowUpInfo & { id: string; project: { id: string; name: string; slug: string; is_sample?: boolean }; event_type: string; representative: { event_id: string; question_excerpt: string }; tags: { slug: string; name: string }[]; status: string; occurrence_count: number; first_seen_at: string; last_seen_at: string; delivery_summary: { delivered: number; in_progress: number; failed: number } };
 type Page = { items: Group[]; next_cursor: string | null };
 type GroupSummary = { total_groups: number; groups_by_status: Record<string, number>; reopened?: number };
@@ -20,11 +20,21 @@ export function relativeDate(value: string) {
 export function FollowUp({ group }: { group: FollowUpInfo }) {
   const note = group.resolution_note && <span className="follow-up-note safe-text" dir="auto" title={group.resolution_note.body}>You changed: {group.resolution_note.body}</span>;
   if (group.reopened) {
-    const { resolved_at: resolvedAt, new_occurrences: count } = group.reopened;
-    return <span className="follow-up"><span className="status status-reopened">Reopened</span> <span>{count} new since you resolved it{resolvedAt && <> on <time dateTime={resolvedAt} title={exactDate(resolvedAt)}>{new Date(resolvedAt).toLocaleDateString()}</time></>}</span>{note}</span>;
+    const { resolved_at: resolvedAt, new_occurrences: count, report } = group.reopened;
+    return <span className="follow-up"><span className="status status-reopened">Reopened</span> <span>{count} new since you resolved it{resolvedAt && <> on <time dateTime={resolvedAt} title={exactDate(resolvedAt)}>{new Date(resolvedAt).toLocaleDateString()}</time></>}</span>{note}{report && <span className="follow-up-report">Report that reopened it, <time dateTime={report.received_at} title={exactDate(report.received_at)}>{relativeDate(report.received_at)}</time>: <q className="safe-text" dir="auto">{report.question_excerpt}</q></span>}</span>;
   }
   if (group.status !== 'resolved' || !group.resolved_at) return null;
-  return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, no new occurrences since</span>{note}</span>;
+  const resolvedAt = Date.parse(group.resolved_at);
+  const lastSeenAt = group.last_seen_at ? Date.parse(group.last_seen_at) : Number.NaN;
+  if (Number.isFinite(resolvedAt) && Number.isFinite(lastSeenAt) && lastSeenAt > resolvedAt) {
+    return <span className="follow-up"><span>A report was added to this group after it was resolved. Review this group before deciding whether the fix held.</span>{note}</span>;
+  }
+  // "No new occurrences" only means something if the project is still reporting at all.
+  const others = group.reports_since_resolved;
+  const traffic = others == null ? null : others > 0
+    ? <span className="follow-up-traffic">This project sent {others} other {others === 1 ? 'report' : 'reports'} in that time.</span>
+    : <span className="follow-up-traffic follow-up-warning">No reports at all from this project since. {group.project ? <a href={`/?project=${encodeURIComponent(group.project.id)}`}>Check the integration.</a> : 'Check the integration.'}</span>;
+  return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, no new occurrences since</span>{traffic}{note}</span>;
 }
 
 export function Inbox({ navigate }: { path?: string; navigate: (url: string) => void }) {

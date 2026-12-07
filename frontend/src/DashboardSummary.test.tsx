@@ -129,12 +129,12 @@ describe('Dashboard delivery failure link', () => {
     await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Connect your own app')!.click(); });
     expect(navigate).toHaveBeenCalledWith('/?project=p1');
   });
-  it('labels the summary as covering all projects and requests it unscoped', async () => {
+  it('labels the summary as covering all projects and asks to drop sample data once real reports exist', async () => {
     await act(async () => {
       root.render(<DashboardSummary navigate={() => {}} />);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(vi.mocked(globalThis.fetch).mock.calls[0][0]).toBe('/api/v1/admin/groups/summary');
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][0]).toBe('/api/v1/admin/groups/summary?sample=auto');
     expect(container.textContent).toContain('Across all projects.');
   });
   it('keeps the first-run checklist when the summary request fails', async () => {

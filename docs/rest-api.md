@@ -33,6 +33,8 @@ An administrator can send a sample gap with `POST /api/v1/projects/{project_id}/
 
 `GET /api/v1/projects/{project_id}/first-report` tells an administrator whether the project has received a real report. It needs the admin session; project bearer tokens receive 401. It returns `count` and `latest` (`received_at`, `token_name`, `group_id`, or `null` when there are none). Events tagged `kebivo-test` are not counted.
 
+Project responses include `last_real_report_at`, when the project last received a report that was not a test event, or `null` if it never has. It is always `null` for sample projects. The dashboard shows it as **Last real report 9 days ago**, so a quiet inbox caused by a revoked token or a changed `KEBIVO_URL` is easier to spot. The token table shows each token's expiry and a warning chip in its last 7 days.
+
 ## Request
 
 ```bash
@@ -414,7 +416,7 @@ Kebivo stores it as `unverified`. It never changes your knowledge base: a person
 
 ## After submission
 
-Track the event in the admin inbox (`/inbox`), where it appears in a feedback group. Delivery status for each destination is in the delivery log (`/deliveries`). Webhook receivers get the [versioned payload](destinations.md#webhook-payload-and-verification), and [`examples/webhook_receiver.py`](../examples/webhook_receiver.py) shows how to verify it.
+Track the event in the admin inbox (`/inbox`), where it appears in a feedback group. Delivery status for each destination is in the delivery log (`/deliveries`). Webhook receivers get the [versioned 1.1 payload](destinations.md#webhook-payload-and-verification), whose `reopened` boolean marks the report that reopened a resolved group; [`examples/webhook_receiver.py`](../examples/webhook_receiver.py) shows how to verify it.
 
 Kebivo does not serve an OpenAPI document or interactive API docs. For agent prompts that decide when to report, start from [`examples/agent-instructions.md`](../examples/agent-instructions.md).
 

@@ -300,12 +300,18 @@ def test_payload_schema_accepts_1_0_and_1_1_without_trace_ids() -> None:
     assert payload["schema_version"] == "1.1"
     assert payload["feedback"]["conversation_id"] is None
     assert payload["feedback"]["source_event_id"] is None
+    assert payload["reopened"] is False
     validator.validate(payload)
+    validator.validate({**payload, "reopened": True})
+    validator.validate({**payload, "reopened": False})
+    without_reopened = {key: value for key, value in payload.items() if key != "reopened"}
+    validator.validate(without_reopened)
     legacy = {**payload, "schema_version": "1.0"}
     legacy["feedback"] = {
         key: payload["feedback"][key] for key in ("question", "correction", "context")
     }
     validator.validate(legacy)
+    validator.validate({key: value for key, value in legacy.items() if key != "reopened"})
     leaked = {**payload, "feedback": {**payload["feedback"], "user_reference": "someone"}}
     assert not validator.is_valid(leaked)
     assert not validator.is_valid({**payload, "schema_version": "2.0"})
