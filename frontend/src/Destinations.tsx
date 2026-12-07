@@ -125,6 +125,20 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
   const formRef = React.useRef<HTMLFormElement>(null);
   const previousFocus = React.useRef<HTMLElement | null>(null);
   const dialogRef = React.useRef<HTMLElement>(null);
+  // A fallback save can finish after another destination has been opened.
+  const selectedId = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    selectedId.current = selected?.id;
+  }, [selected]);
+  // The prompt's buttons disappear when used, so focus moves to what replaces them.
+  const usageChoiceRef = React.useRef<HTMLElement | null>(null);
+  const usageNoticeRef = React.useRef<HTMLParagraphElement>(null);
+  React.useEffect(() => {
+    if (choosingUsageProject) usageChoiceRef.current?.focus();
+  }, [choosingUsageProject]);
+  React.useEffect(() => {
+    if (usageNotice && document.activeElement === document.body) usageNoticeRef.current?.focus();
+  }, [usageNotice]);
   React.useEffect(() => {
     if (privateConfirm)
       dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
@@ -463,6 +477,9 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
   }
   async function assignFallback() {
     if (!selected || !usageProjectId) return;
+    const showNotice = (text: string) => {
+      if (selectedId.current === selected.id) setUsageNotice(text);
+    };
     setUsageBusy(true);
     setError("");
     setUsageNotice("");
@@ -470,7 +487,7 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
       const current = await apiRequest<UsageProject>(`projects/${usageProjectId}`);
       if (current.fallback_destination_id) {
         setProjects(rows => rows.map(project => project.id === current.id ? current : project));
-        setUsageNotice(`${current.name} already has a fallback destination.`);
+        showNotice(`${current.name} already has a fallback destination.`);
         return;
       }
       await apiRequest(`projects/${usageProjectId}`, {
@@ -478,7 +495,7 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
         body: JSON.stringify({ fallback_destination_id: selected.id }),
       });
       setProjects(rows => rows.map(project => project.id === usageProjectId ? { ...project, fallback_destination_id: selected.id } : project));
-      setUsageNotice(`${current.name}'s reports will go here when no routing rule matches.`);
+      showNotice(`${current.name}'s reports will go here when no routing rule matches.`);
       await refresh();
     } catch (e) {
       setError(message(e));
@@ -666,11 +683,11 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
                 ) : !choosingUsageProject ? (
                   <button onClick={() => { setChoosingUsageProject(true); setUsageProjectId(""); setUsageNotice(""); }}>Send a project's reports here</button>
                 ) : !selectableProjects.length ? (
-                  <p className="inline-note">Create a project on the Dashboard first.</p>
+                  <p className="inline-note" tabIndex={-1} ref={node => { usageChoiceRef.current = node; }}>Create a project on the Dashboard first.</p>
                 ) : (
                   <div className="destination-project-choice">
                     <label htmlFor="destination-project">Project</label>
-                    <select id="destination-project" value={usageProjectId} onChange={event => { setUsageProjectId(event.target.value); setUsageNotice(""); }}>
+                    <select id="destination-project" ref={node => { usageChoiceRef.current = node; }} value={usageProjectId} onChange={event => { setUsageProjectId(event.target.value); setUsageNotice(""); }}>
                       <option value="">Choose a project</option>
                       {selectableProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
                     </select>
@@ -681,7 +698,7 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
                     )}
                   </div>
                 ))}
-                {usageNotice && <p role="status" className="inline-note">{usageNotice}</p>}
+                {usageNotice && <p role="status" className="inline-note" tabIndex={-1} ref={usageNoticeRef}>{usageNotice}</p>}
               </div>
             )}
             {selected.is_sample && <p id="sample-destination-help" className="subtle">Sample destinations never send requests, even if you change the URL.</p>}
