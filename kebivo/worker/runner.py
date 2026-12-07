@@ -1274,6 +1274,7 @@ class Worker:
             occurrence_count=group.occurrence_count,
             conversation_id=event.conversation_id,
             source_event_id=event.source_event_id,
+            reopened=member.triggered_reopen,
         )
 
     async def _deliver(self, identifier: str, trigger: Literal["auto", "manual"] = "auto") -> None:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Event payload 1.1 now includes `reopened: true` for the report that reopened a resolved group and `false` for every other delivery, including test sends. Slack and email notifications for that report say "Came back after you resolved it"; new-group notifications keep their existing wording. Strict webhook receivers should allow the new boolean field. The weekly digest is unchanged.
+
 - Login and per-address rate limits now resolve the client through trusted proxy chains, including proxies that append to `X-Forwarded-For`. Settings shows the address Kebivo sees for your current request. The image now starts Uvicorn with `--no-proxy-headers`, so only `TRUSTED_PROXY_IPS` decides which forwarded addresses count; keep that flag if you override the container command.
 
 - If Kebivo can't write to `/data`, such as a bind mount owned by root or a volume mounted `:ro`, the container exits with one line instead of a traceback: `Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart`. This happens whether the keys are generated or supplied. If `/data` stops being writable while Kebivo runs, `/health/ready` returns 503 with `"database": "not_writable"`. See [Data directory not writable](docs/self-hosting.md#data-directory-not-writable).

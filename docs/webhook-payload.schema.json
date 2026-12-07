@@ -15,6 +15,7 @@
     "feedback": {"type": "object", "additionalProperties": false, "required": ["question", "correction", "context"], "properties": {"question": {"type": "string"}, "correction": {"type": ["string", "null"]}, "context": {"type": ["string", "null"]}, "conversation_id": {"type": ["string", "null"], "maxLength": 256}, "source_event_id": {"type": ["string", "null"], "maxLength": 256}}},
     "tags": {"type": "array", "items": {"type": "string"}},
     "occurrence_count": {"type": "integer", "minimum": 1},
+    "reopened": {"type": "boolean"},
     "created_at": {"type": "string", "format": "date-time"},
     "test": {"type": "boolean"}
   }

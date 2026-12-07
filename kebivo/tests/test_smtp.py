@@ -284,6 +284,26 @@ def test_test_message() -> None:
     )
 
 
+def test_reopened_message_wording() -> None:
+    handler = MailHandler()
+    with server(handler) as port:
+        new_message = payload()
+        assert send(new_message, config(port, "none")).outcome == "success"
+        reopened_message = {**new_message, "reopened": True}
+        assert send(reopened_message, config(port, "none")).outcome == "success"
+    new_mail, reopened_mail = (parse(raw) for raw in handler.messages)
+    assert new_mail["Subject"] == "[Knowledge Gap] Support <team> — Where is the guide?"
+    assert new_mail.get_body(preferencelist=("plain",)).get_content().startswith("Project:")
+    assert reopened_mail["Subject"] == (
+        "[Knowledge Gap] Came back after you resolved it — Support <team> — Where is the guide?"
+    )
+    assert (
+        reopened_mail.get_body(preferencelist=("plain",))
+        .get_content()
+        .startswith("Came back after you resolved it.\r\n")
+    )
+
+
 def test_worker_routes_default_tag_to_one_mail(tmp_path: Path) -> None:
     worker, factory, event_id, destination_id = setup_worker(tmp_path / "smtp-worker.db")
     handler = MailHandler()
