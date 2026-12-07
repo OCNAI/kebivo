@@ -22,6 +22,7 @@ document.title = projectConfig.display_name;
 type Admin = { id: string; email: string };
 type Project = {
   id: string; name: string; slug: string; description: string | null; is_active: boolean;
+  fallback_destination_id?: string | null;
   is_sample?: boolean; last_real_report_at?: string | null;
   archived_at: string | null; settings: { corrections?: { enabled?: boolean }; deduplication?: Deduplication };
   tags: { id: string; name: string; slug: string; is_default: boolean }[]; created_at: string; updated_at: string;
@@ -75,13 +76,15 @@ function LegacyEventLink({ eventId, navigate }: { eventId: string; navigate: (ur
 }
 
 export function App() {
-  const [route, setRoute] = React.useState(location.pathname + location.search);
+  const [route, setRoute] = React.useState(location.pathname + location.search + location.hash);
+  const routeUrl = new URL(location.origin + route);
   const [setupToken] = React.useState(() => {
     return takeSetupTokenFromLocation();
   });
-  const pathname = route.split('?')[0];
-  const createFromBanner = new URLSearchParams(route.split('?')[1] ?? '').get('create') === '1';
-  const navigate = React.useCallback((url: string) => { history.pushState({}, '', url); setRoute(location.pathname + location.search); window.dispatchEvent(new PopStateEvent('popstate')); }, []);
+  const pathname = routeUrl.pathname;
+  const createFromBanner = routeUrl.searchParams.get('create') === '1';
+  const navigate = React.useCallback((url: string) => { history.pushState({}, '', url); setRoute(location.pathname + location.search + location.hash); window.dispatchEvent(new PopStateEvent('popstate')); }, []);
+  const appliedRoute = React.useRef('');
   const [admin, setAdmin] = React.useState<Admin | null>(null);
   const [authReady, setAuthReady] = React.useState(false);
   const [projects, setProjects] = React.useState<Project[]>([]);
@@ -102,7 +105,7 @@ export function App() {
   const [checklistShown, setChecklistShown] = React.useState<boolean | null>(null);
   const [setupRequired, setSetupRequired] = React.useState(false);
   const [setupCheckDone, setSetupCheckDone] = React.useState(false);
-  React.useEffect(() => { const pop = () => setRoute(location.pathname + location.search); const expired = () => { setAdmin(null); setSelectedProject(null); setCsrfToken(null); }; addEventListener('popstate', pop); addEventListener('session-expired', expired); return () => { removeEventListener('popstate', pop); removeEventListener('session-expired', expired); }; }, [setSelectedProject]);
+  React.useEffect(() => { const pop = () => setRoute(location.pathname + location.search + location.hash); const expired = () => { appliedRoute.current = ''; setAdmin(null); setSelectedProject(null); setCsrfToken(null); }; addEventListener('popstate', pop); addEventListener('session-expired', expired); return () => { removeEventListener('popstate', pop); removeEventListener('session-expired', expired); }; }, [setSelectedProject]);
   const adminPresent = Boolean(admin);
   React.useEffect(() => {
     if (!createdToken) return;
@@ -138,11 +141,27 @@ export function App() {
     } catch (e) { setError(apiErrorMessage(e)); }
   }, [setError, setNotice, setCreatedToken, setEditing, setSelectedProject, setTokens]);
 
+  // Apply ?project= once per navigation, so picking another project afterwards sticks.
   React.useEffect(() => {
-    const projectId = new URLSearchParams(location.search).get('project');
+    if (!adminPresent || appliedRoute.current === route) return;
+    const projectId = new URL(location.origin + route).searchParams.get('project');
     const project = projectId ? projects.find((item) => item.id === projectId) : undefined;
+    if (projectId && !project) return; // projects are still loading
+    appliedRoute.current = route;
     if (project && selected?.id !== project.id) queueMicrotask(() => void selectProject(project));
-  }, [projects, selectProject, selected?.id]);
+  }, [adminPresent, projects, route, selectProject, selected?.id]);
+
+  React.useEffect(() => {
+    const url = new URL(location.origin + route);
+    const projectId = url.searchParams.get('project');
+    if (url.hash === '#routing' && projectId && selected?.id === projectId) {
+      requestAnimationFrame(() => {
+        const routing = document.getElementById('routing');
+        routing?.closest('details')?.setAttribute('open', '');
+        routing?.scrollIntoView({ block: 'start' });
+      });
+    }
+  }, [route, selected?.id]);
 
   React.useEffect(() => {
     let live = true;
@@ -247,7 +266,7 @@ export function App() {
   if (/^\/inbox\/[^/]+$/.test(location.pathname)) return <Shell navigate={navigate} route={route} accountEmail={admin.email} onSignOut={logout}><LegacyEventLink eventId={location.pathname.split('/')[2]} navigate={navigate} /></Shell>;
   if (route.startsWith('/inbox')) return <Shell navigate={navigate} route={route} accountEmail={admin.email} onSignOut={logout}><Inbox path={location.pathname} navigate={navigate} /></Shell>;
   if (route.startsWith('/deliveries')) return <Shell navigate={navigate} route={route} accountEmail={admin.email} onSignOut={logout}><Deliveries navigate={navigate} /></Shell>;
-  if (route.startsWith('/destinations')) return <Shell navigate={navigate} route={route} accountEmail={admin.email} onSignOut={logout}><Destinations /></Shell>;
+  if (route.startsWith('/destinations')) return <Shell navigate={navigate} route={route} accountEmail={admin.email} onSignOut={logout}><Destinations navigate={navigate} /></Shell>;
   return <Shell navigate={navigate} route={route} accountEmail={admin.email} onSignOut={logout}><main className="dashboard-main">
     <section className="dashboard" aria-labelledby="dashboard-title">
       <div className="dashboard-heading"><div><div className="eyebrow">KEBIVO</div><h1 id="dashboard-title" tabIndex={-1}>Dashboard</h1><p className="subtle">Feedback activity and project settings.</p></div></div>
