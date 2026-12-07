@@ -498,6 +498,11 @@ def install_admin_group_routes(app: Any) -> None:
         tags_by_group = _tag_rows(db, ids)
         summaries = _delivery_summaries(db, ids)
         follow = _follow_up(db, [group for group, _, _ in page])
+        for group, project, _ in page:
+            if group.status == "resolved":
+                follow[group.id]["reports_since_resolved"] = _reports_since(
+                    db, project, _utc(group.resolved_at or group.status_changed_at)
+                )
         next_cursor = None
         if len(rows) > limit:
             last = page[-1][0]

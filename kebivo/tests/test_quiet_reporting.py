@@ -62,6 +62,12 @@ def test_resolved_group_reports_project_traffic_since_the_resolve(tmp_path: Path
     _resolve(client, group_id)
     path = f"/api/v1/admin/groups/{group_id}"
     assert client.get(path).json()["reports_since_resolved"] == 0
+    rows = client.get(
+        "/api/v1/admin/groups", params={"project_id": project["id"], "status": "resolved"}
+    ).json()["items"]
+    assert len(rows) == 1
+    assert rows[0]["project"]["id"] == project["id"]
+    assert rows[0]["reports_since_resolved"] == 0
     # "Send test event" proves the admin path, not the bot, so it does not count.
     sent = client.post(
         f"/api/v1/projects/{project['id']}/test-event", headers=write_headers(client)
@@ -69,6 +75,11 @@ def test_resolved_group_reports_project_traffic_since_the_resolve(tmp_path: Path
     assert sent.status_code == 202
     assert client.get(path).json()["reports_since_resolved"] == 0
     post(client, token, OTHER)
+    rows = client.get(
+        "/api/v1/admin/groups", params={"project_id": project["id"], "status": "resolved"}
+    ).json()["items"]
+    assert len(rows) == 1
+    assert rows[0]["reports_since_resolved"] == 1
     post(client, token, OTHER)
     detail = client.get(path).json()
     assert (detail["status"], detail["reports_since_resolved"]) == ("resolved", 2)
