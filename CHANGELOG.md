@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Signing in with a wrong email or password now says "Wrong email or password." instead of "Your session has expired".
 - Event payload 1.1 now includes `reopened: true` for the report that reopened a resolved group and `false` for every other event delivery, including test sends. Slack and email notifications for that report say "Came back after you resolved it"; new-group notifications keep their existing wording. Strict webhook receivers should allow the new boolean field. The weekly digest is unchanged.
 - A resolved group now says whether the project is still reporting: "This project sent 14 other reports in that time", or "No reports at all from this project since. Check the integration." Before, a fix that held and a bot that stopped reporting looked the same. The project list and project page show **Last real report 9 days ago** (test events don't count), and the token table has an **Expires** column with a warning chip in a token's last 7 days.
 - A reopened group's page shows the report that reopened it under **You changed**, even when it is past the first 20 occurrences. **Load more occurrences** now sits directly under the list, also on a phone.

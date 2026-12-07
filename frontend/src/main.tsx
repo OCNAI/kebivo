@@ -171,7 +171,7 @@ export function App() {
     const data = new FormData(event.currentTarget);
     await run(async () => apiRequest<{ admin: Admin; csrf_token: string }>('auth/login', {
       method: 'POST', body: JSON.stringify({ email: data.get('email'), password: data.get('password') }),
-    }), async (session) => { setCsrfToken(session.csrf_token); setAdmin(session.admin); await refreshProjects(false); });
+    }).catch((e: unknown) => { throw e instanceof ApiError && e.status === 401 ? new Error('Wrong email or password.') : e; }), async (session) => { setCsrfToken(session.csrf_token); setAdmin(session.admin); await refreshProjects(false); });
   }
 
   async function logout() {
