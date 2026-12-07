@@ -224,6 +224,39 @@ describe("Destinations admin UI", () => {
     await press("View");
     expect([...detail().querySelectorAll("button")].map(button => button.textContent)).not.toContain("Edit");
   });
+  const chooseProject = async () => {
+    const select = container.querySelector<HTMLSelectElement>("#destination-project")!;
+    await act(async () => { select.value = "p1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  };
+  it("drops the notice from a slow save once another destination is open", async () => {
+    serve([hook, { ...hook, id: "other", name: "Other" }]);
+    const respond = globalThis.fetch;
+    let finishSave = () => {};
+    const held = new Promise<void>(resolve => { finishSave = resolve; });
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (init?.method === "PATCH") await held;
+      return respond(input, init);
+    }) as typeof fetch;
+    await render();
+    await press("View");
+    await press("Send a project's reports here");
+    await chooseProject();
+    await press("Use as fallback destination");
+    await press("View", container.querySelectorAll("tbody tr")[1]);
+    await act(async () => { finishSave(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(detail().textContent).toContain("Other");
+    expect(detail().textContent).not.toContain("Support's reports will go here");
+  });
+  it("moves focus to the project select, then to the success notice", async () => {
+    serve([hook]);
+    await render();
+    await press("View");
+    await press("Send a project's reports here");
+    expect(document.activeElement?.id).toBe("destination-project");
+    await chooseProject();
+    await press("Use as fallback destination");
+    expect(document.activeElement?.textContent).toContain("Support's reports will go here");
+  });
   it("does not carry the fallback notice over to another destination", async () => {
     serve([hook, { ...hook, id: "other", name: "Other" }]);
     await render();
