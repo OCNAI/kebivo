@@ -257,6 +257,30 @@ describe("Destinations admin UI", () => {
     await press("Use as fallback destination");
     expect(document.activeElement?.textContent).toContain("Support's reports will go here");
   });
+  it.each([
+    { moveFocus: false, outcome: "moves focus to the success notice" },
+    { moveFocus: true, outcome: "keeps focus on Test send" },
+  ])("$outcome after a slow fallback save", async ({ moveFocus }) => {
+    serve([hook]);
+    const respond = globalThis.fetch;
+    let finishSave = () => {};
+    const held = new Promise<void>(resolve => { finishSave = resolve; });
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (init?.method === "PATCH") await held;
+      return respond(input, init);
+    }) as typeof fetch;
+    await render();
+    await press("View");
+    await press("Send a project's reports here");
+    await chooseProject();
+    const save = [...detail().querySelectorAll("button")].find(button => button.textContent === "Use as fallback destination")!;
+    save.focus();
+    await press("Use as fallback destination");
+    const testSend = [...detail().querySelectorAll("button")].find(button => button.textContent === "Test send")!;
+    if (moveFocus) testSend.focus();
+    await act(async () => { finishSave(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.activeElement).toBe(moveFocus ? testSend : detail().querySelector('[role="status"]'));
+  });
   it("does not carry the fallback notice over to another destination", async () => {
     serve([hook, { ...hook, id: "other", name: "Other" }]);
     await render();

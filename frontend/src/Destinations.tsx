@@ -137,7 +137,7 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
     if (choosingUsageProject) usageChoiceRef.current?.focus();
   }, [choosingUsageProject]);
   React.useEffect(() => {
-    if (usageNotice) usageNoticeRef.current?.focus();
+    if (usageNotice && document.activeElement === document.body) usageNoticeRef.current?.focus();
   }, [usageNotice]);
   React.useEffect(() => {
     if (privateConfirm)
