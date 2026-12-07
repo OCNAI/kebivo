@@ -73,17 +73,17 @@ def report_thumbs_down(question: str, answer: str, conversation_id: str, message
         "tags": ["thumbs-down"],
     }
     key = hashlib.sha256(f"thumbs-down:{message_id}".encode()).hexdigest()
-    request = urllib.request.Request(
-        os.environ.get("KEBIVO_URL", "http://127.0.0.1:8000").rstrip("/")
-        + "/api/v1/feedback",
-        data=json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {os.environ['KEBIVO_TOKEN']}",
-            "Content-Type": "application/json",
-            "Idempotency-Key": key,
-        },
-    )
     try:
+        request = urllib.request.Request(
+            os.environ.get("KEBIVO_URL", "http://127.0.0.1:8000").rstrip("/")
+            + "/api/v1/feedback",
+            data=json.dumps(body).encode(),
+            headers={
+                "Authorization": f"Bearer {os.environ['KEBIVO_TOKEN']}",
+                "Content-Type": "application/json",
+                "Idempotency-Key": key,
+            },
+        )
         with urllib.request.urlopen(request, timeout=10) as response:
             return response.status
     except Exception:
@@ -97,4 +97,4 @@ if __name__ == "__main__":
 
 Run `python3 report_thumbs_down.py`. It prints `202`. In **Inbox**, the **Do you ship to Canada?** group now has the `thumbs-down` tag, and the report shows the rated answer. If you ran the first recipe, the thumbs-down joins that group as another occurrence, because the question is the same.
 
-Call the function from the handler that receives the click. Take only the message ID from the browser and load the question and answer from your own message store, so a user cannot report text your bot never said. Unlike the first recipe, this function catches and logs errors itself and returns `None`, so a Kebivo outage does not break the rating. `conversation_id` is sent to webhook receivers unchanged, so use your own opaque ID, not an email address or phone number.
+Call the function from the handler that receives the click. Take only the message ID from the browser and load the question and answer from your own message store, so a user cannot report text your bot never said. Scope that lookup to the signed-in user or their conversation, and reject a missing ID or one they do not own; otherwise one user could report another user's question and answer. Unlike the first recipe, this function catches and logs errors itself, including a missing `KEBIVO_TOKEN` or a malformed `KEBIVO_URL`, and returns `None`, so a Kebivo outage does not break the rating. `conversation_id` is sent to webhook receivers unchanged, so use your own opaque ID, not an email address or phone number.

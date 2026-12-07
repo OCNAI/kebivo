@@ -47,12 +47,19 @@ uv run rest.py --thumbs-down "What is the hotel reimbursement limit?" "There is 
 ```
 
 Each command prints one JSON line. `kebivo_status` is `202` when a report was
-accepted and `null` when nothing was reported (a sourced answer) or the report
-failed (the error is logged).
+accepted, another HTTP status such as `401` or `422` when Kebivo rejected it,
+and `null` when nothing was reported (a sourced answer) or the request did not
+complete. Failures are logged.
 
-In your 👎 handler, take the message ID from the request, load that turn from
-your own store, and call `report_thumbs_down()`. Do not report question or
-answer text sent by the browser.
+In your 👎 handler, take only the message ID from the request. Load that turn
+from your own store with a lookup scoped to the signed-in user or their
+conversation, and return an error for a missing ID or one they do not own.
+Otherwise one user could report another user's question and answer. Then call
+`report_thumbs_down()`. Do not report question or answer text sent by the
+browser.
+
+`conversation_id` is sent to webhook receivers unchanged, so use your own
+opaque ID, not an email address or phone number.
 
 ## MCP tool (the agent decides)
 

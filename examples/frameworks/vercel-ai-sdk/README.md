@@ -19,8 +19,9 @@ From [`package.json`](package.json) (locked in `package-lock.json`):
 model:
 
 - **No sources.** The `onEnd` callback of `streamText` (called `onFinish` before
-  AI SDK 7) checks every step's tool results. When the search tool returned
-  nothing, it sends a `knowledge_gap` with the answer the user saw and the tag
+  AI SDK 7) collects the `searchDocs` results from every step. Results from
+  other tools do not count as sources. When the search returned nothing, it
+  sends a `knowledge_gap` with the answer the user saw and the tag
   `no-sources`.
 - **Thumbs-down.** `reportThumbsDown()` sends the question, the rated answer as
   `previous_answer`, the `conversation_id` and the tag `thumbs-down`.
@@ -47,19 +48,30 @@ node rest.ts --thumbs-down "What is the hotel reimbursement limit?" "There is no
 ```
 
 Each command prints one JSON line. `kebivo_status` is `202` when a report was
-accepted and `null` when nothing was reported (a sourced answer) or the report
-failed (the error is logged).
+accepted, another HTTP status such as `401` or `422` when Kebivo rejected it,
+and `null` when nothing was reported (a sourced answer) or the request did not
+complete. Failures are logged.
+
+`npm test` runs [`rest.test.ts`](rest.test.ts) with a scripted model and no API
+key: the model calls `searchDocs` and a calculator tool in the same step, and
+the test checks that only `searchDocs` results count as sources.
 
 In a Next.js app:
 
 - Chat route: pass the same `onEnd` to `streamText` and return
   `result.toUIMessageStreamResponse()`. Use your message ID for the key.
-- 👎 route: take the message ID from the request, load that turn from your own
-  store, and call `reportThumbsDown()`. Do not report question or answer text
-  sent by the browser, and keep `KEBIVO_TOKEN` on the server.
-- The AI SDK does not wait for an async `onEnd`. On serverless hosts, keep the
-  function alive until the report is sent, for example with `waitUntil` from
-  `@vercel/functions`.
+- 👎 route: take only the message ID from the request. Load that turn from
+  your own store with a lookup scoped to the signed-in user or their
+  conversation, and return an error for a missing ID or one they do not own.
+  Otherwise one user could report another user's question and answer. Then call
+  `reportThumbsDown()`. Do not report question or answer text sent by the
+  browser, and keep `KEBIVO_TOKEN` on the server.
+- `conversation_id` is sent to webhook receivers unchanged, so use your own
+  opaque ID, not an email address or phone number.
+- The AI SDK awaits `onEnd` before it closes the stream, so the report is sent
+  before the response ends, also on serverless hosts. The user has already
+  seen the answer by then. If Kebivo is unreachable, closing the stream waits
+  up to the 10-second timeout; lower it in `reportToKebivo()` if that matters.
 
 ## MCP tool (the model decides)
 

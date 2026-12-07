@@ -52,23 +52,25 @@ log = logging.getLogger("kebivo")
 def report_to_kebivo(report: dict, turn_key: str) -> int | None:
     """Send one knowledge_gap report and return the HTTP status, or None.
 
-    Logs errors instead of raising, so a Kebivo outage never breaks the chat reply.
+    Returns 202 when accepted, another status when Kebivo rejects the report, and
+    None when the request did not complete. Logs errors instead of raising, so a
+    Kebivo outage never breaks the chat reply.
     """
-    body = {"event_type": "knowledge_gap", **report}
-    for name in ("question", "previous_answer"):
-        if body.get(name):
-            body[name] = body[name][:10_000]
-    request = urllib.request.Request(
-        os.environ.get("KEBIVO_URL", "http://127.0.0.1:8000").rstrip("/") + "/api/v1/feedback",
-        data=json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {os.environ.get('KEBIVO_TOKEN', '')}",
-            "Content-Type": "application/json",
-            # Same turn and trigger, same key: a retry never counts twice.
-            "Idempotency-Key": hashlib.sha256(turn_key.encode()).hexdigest(),
-        },
-    )
     try:
+        body = {"event_type": "knowledge_gap", **report}
+        for name in ("question", "previous_answer"):
+            if body.get(name):
+                body[name] = body[name][:10_000]
+        request = urllib.request.Request(
+            os.environ.get("KEBIVO_URL", "http://127.0.0.1:8000").rstrip("/") + "/api/v1/feedback",
+            data=json.dumps(body).encode(),
+            headers={
+                "Authorization": f"Bearer {os.environ.get('KEBIVO_TOKEN', '')}",
+                "Content-Type": "application/json",
+                # Same turn and trigger, same key: a retry never counts twice.
+                "Idempotency-Key": hashlib.sha256(turn_key.encode()).hexdigest(),
+            },
+        )
         with urllib.request.urlopen(request, timeout=10) as response:
             return response.status
     except urllib.error.HTTPError as error:
@@ -80,8 +82,12 @@ def report_to_kebivo(report: dict, turn_key: str) -> int | None:
 
 
 def report_thumbs_down(question: str, answer: str, conversation_id: str, message_id: str):
-    """Call from the handler for the 👎 click. Load question and answer from your
-    own message store by message ID; do not trust text from the browser."""
+    """Call from the handler for the 👎 click.
+
+    Load the turn from your own message store by message ID, scoped to the
+    signed-in user, and reject IDs they do not own. Never report question or
+    answer text sent by the browser.
+    """
     report = {
         "question": question,
         "previous_answer": answer,
