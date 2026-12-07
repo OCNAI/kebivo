@@ -30,6 +30,7 @@ from kebivo.models import (
     Project,
     Tag,
 )
+from kebivo.star_prompt import is_test_event, real_report_query
 
 STATUS_QUERY = Query(default=[])
 TAG_QUERY = Query(default=[])
@@ -191,6 +192,46 @@ def _reopened() -> ColumnElement[bool]:
             FeedbackGroupHistory.created_at >= FeedbackGroup.status_changed_at,
         )
         .exists(),
+    )
+
+
+def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
+    """The newest report that reopened the group, wherever it falls in the occurrence pages."""
+    event = db.scalar(
+        select(FeedbackEvent)
+        .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
+        .where(
+            FeedbackGroupMember.group_id == group_id,
+            FeedbackGroupMember.triggered_reopen.is_(True),
+            FeedbackGroupMember.added_at >= since,
+        )
+        .order_by(FeedbackGroupMember.added_at.desc(), FeedbackEvent.id.desc())
+        .limit(1)
+    )
+    if event is None:
+        return None
+    return {
+        "event_id": event.id,
+        "question_excerpt": event.question[:280],
+        "received_at": _iso_utc(event.created_at),
+    }
+
+
+def _reports_since(db: Session, project: Project, since: datetime) -> int | None:
+    """Real reports from the project since a resolve; zero suggests the integration went quiet."""
+    if project.is_sample:
+        return None
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(FeedbackEvent)
+            .where(
+                FeedbackEvent.project_id == project.id,
+                FeedbackEvent.created_at >= since,
+                ~is_test_event(),
+            )
+        )
+        or 0
     )
 
 
@@ -472,11 +513,22 @@ def install_admin_group_routes(app: Any) -> None:
         }
 
     @router.get("/summary")
-    def summary(request: Request, auth: AdminAuth, project_id: str | None = None) -> Any:
+    def summary(
+        request: Request,
+        auth: AdminAuth,
+        project_id: str | None = None,
+        sample: str = "include",
+    ) -> Any:
         del auth
-        if project_id is not None and _id(project_id) is None:
+        if (project_id is not None and _id(project_id) is None) or sample not in (
+            "include",
+            "auto",
+        ):
             return _bad(request)
         db: Session = request.state.db
+        # "auto" leaves sample projects out once a real report exists; the inbox keeps them.
+        sample_excluded = sample == "auto" and db.scalar(real_report_query()) is not None
+        real_projects = select(Project.id).where(Project.is_sample.is_(False))
         counts = {value: 0 for value in STATUSES}
         totals = select(
             FeedbackGroup.status,
@@ -485,6 +537,8 @@ def install_admin_group_routes(app: Any) -> None:
         ).group_by(FeedbackGroup.status)
         if project_id:
             totals = totals.where(FeedbackGroup.project_id == _id(project_id))
+        if sample_excluded:
+            totals = totals.where(FeedbackGroup.project_id.in_(real_projects))
         total_groups = total_events = 0
         for status, group_count, event_count in db.execute(totals):
             counts[status] = group_count
@@ -500,6 +554,8 @@ def install_admin_group_routes(app: Any) -> None:
         )
         if project_id:
             failed = failed.where(Delivery.project_id == _id(project_id))
+        if sample_excluded:
+            failed = failed.where(Delivery.project_id.in_(real_projects))
         week = datetime.now(UTC) - timedelta(days=7)
         follow_counts = select(
             func.count().filter(_reopened()),
@@ -510,12 +566,16 @@ def install_admin_group_routes(app: Any) -> None:
         ).select_from(FeedbackGroup)
         if project_id:
             follow_counts = follow_counts.where(FeedbackGroup.project_id == _id(project_id))
+        if sample_excluded:
+            follow_counts = follow_counts.where(FeedbackGroup.project_id.in_(real_projects))
         reopened_total, reopened_week, resolved_week = db.execute(follow_counts).one()
         top_query = select(FeedbackGroup).where(
             FeedbackGroup.status == "open", FeedbackGroup.event_type == "knowledge_gap"
         )
         if project_id:
             top_query = top_query.where(FeedbackGroup.project_id == _id(project_id))
+        if sample_excluded:
+            top_query = top_query.where(FeedbackGroup.project_id.in_(real_projects))
         top = db.scalars(
             top_query.order_by(
                 FeedbackGroup.occurrence_count.desc(),
@@ -548,6 +608,7 @@ def install_admin_group_routes(app: Any) -> None:
             "last_7d_from": week.isoformat(),
             "resolved_last_7d": resolved_week,
             "reopened_last_7d": reopened_week,
+            "sample_excluded": sample_excluded,
             "top_open_gaps": [
                 _row(
                     group,
@@ -571,6 +632,15 @@ def install_admin_group_routes(app: Any) -> None:
         event = db.get(FeedbackEvent, group.representative_event_id)
         assert project is not None and event is not None
         tags = _tag_rows(db, [group.id])[group.id]
+        follow_up = _follow_up(db, [group])[group.id]
+        if follow_up["reopened"] is not None:
+            reopened = follow_up["reopened"]
+            since = datetime.fromisoformat(reopened["resolved_at"] or reopened["reopened_at"])
+            reopened["report"] = _reopening_report(db, group.id, since)
+        elif group.status == "resolved":
+            follow_up["reports_since_resolved"] = _reports_since(
+                db, project, _utc(group.resolved_at or group.status_changed_at)
+            )
         notes = db.scalars(
             select(FeedbackGroupNote)
             .where(FeedbackGroupNote.group_id == group.id)
@@ -586,7 +656,7 @@ def install_admin_group_routes(app: Any) -> None:
             "tags": tags,
             "tags_more": False,
             "status_changed_at": _iso_utc(group.status_changed_at),
-            **_follow_up(db, [group])[group.id],
+            **follow_up,
             "notes": [
                 {
                     "id": note.id,

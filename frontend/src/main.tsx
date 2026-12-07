@@ -14,6 +14,7 @@ import { GroupDetail } from './GroupDetail';
 import { LlmSettings } from './LlmSettings';
 import { GeneralSettings, SettingsNav } from './Settings';
 import { ConnectPanel } from './ConnectPanel';
+import { exactDate, relativeDate } from './Inbox';
 import { CommandBlock, FirstRunEmpty, FirstRunNotice, FirstRunProvider, SampleBadge, SETUP_PLAIN_NOTICE, SETUP_SAMPLE_NOTICE, SetupPage, takeSetupTokenFromLocation, useFirstRun } from './FirstRun';
 
 document.title = projectConfig.display_name;
@@ -21,7 +22,7 @@ document.title = projectConfig.display_name;
 type Admin = { id: string; email: string };
 type Project = {
   id: string; name: string; slug: string; description: string | null; is_active: boolean;
-  is_sample?: boolean;
+  is_sample?: boolean; last_real_report_at?: string | null;
   archived_at: string | null; settings: { corrections?: { enabled?: boolean }; deduplication?: Deduplication };
   tags: { id: string; name: string; slug: string; is_default: boolean }[]; created_at: string; updated_at: string;
 };
@@ -30,6 +31,20 @@ type Token = { id: string; name: string; prefix: string; scopes: string[]; creat
 type CreatedToken = Token & { token: string };
 const exactHelp = 'Only identical wording is grouped by default: Exact groups identical questions in the same project and event type. Your bot already has a model, so connect it as the judge (Semantic, LLM judge method) to group paraphrases. The embeddings method groups only very close matches by default.';
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString() : 'Never';
+const DAY_MS = 86400000;
+
+// A quiet inbox can mean the bot stopped reporting, so show when the last real report came in.
+function LastRealReport({ at }: { at?: string | null }) {
+  return at ? <>Last real report <time dateTime={at} title={exactDate(at)}>{relativeDate(at)}</time></> : <>No real reports yet</>;
+}
+
+// An expired token looks like a quiet inbox; warn a week ahead.
+function TokenExpiry({ token }: { token: Token }) {
+  if (!token.expires_at) return <>Never</>;
+  const left = new Date(token.expires_at).getTime() - Date.now();
+  const days = Math.ceil(left / DAY_MS);
+  return <>{date(token.expires_at)}{!token.revoked_at && left <= 7 * DAY_MS && <span className="badge expiry-warning">{left <= 0 ? 'Expired' : `Expires in ${days} ${days === 1 ? 'day' : 'days'}`}</span>}</>;
+}
 
 function retryWait(seconds: number | null) {
   if (!seconds) return 'Wait a few minutes, then try again.';
@@ -241,7 +256,7 @@ export function App() {
           <div className="panel-heading"><div><h2 id="projects-title">Projects</h2><p className="subtle">{projects.length} {projects.length === 1 ? 'project' : 'projects'}</p></div><button onClick={() => { setSelectedProject(null); setEditing(true); setError(''); setNotice(''); }}>New project</button></div>
           {projects.filter((project) => showArchived || !project.archived_at).length === 0 ? <div className="empty-state"><h3>{showArchived ? 'No projects yet' : 'No active projects'}</h3><p>Create a project to organize feedback and issue credentials.</p><button onClick={() => { setSelectedProject(null); setEditing(true); }}>Create a project</button></div> : <ul className="project-list">{projects.filter((project) => showArchived || !project.archived_at).map((project) => <li key={project.id}>
             <button className={`project-choice ${selected?.id === project.id ? 'selected' : ''}`} onClick={() => void selectProject(project)} aria-current={selected?.id === project.id ? 'true' : undefined}>
-              <span className="project-avatar" aria-hidden="true">{project.name.slice(0, 1).toUpperCase()}</span><span className="project-info"><strong>{project.name} {project.is_sample && <SampleBadge />}</strong><small>{project.slug}</small></span><span className={`badge ${project.is_active ? 'active' : ''}`}>{project.is_active ? 'Active' : 'Disabled'}</span>
+              <span className="project-avatar" aria-hidden="true">{project.name.slice(0, 1).toUpperCase()}</span><span className="project-info"><strong>{project.name} {project.is_sample && <SampleBadge />}</strong><small>{project.slug}</small>{!project.is_sample && <small className="last-real-report"><LastRealReport at={project.last_real_report_at} /></small>}</span><span className={`badge ${project.is_active ? 'active' : ''}`}>{project.is_active ? 'Active' : 'Disabled'}</span>
             </button></li>)}</ul>}
           <label className="checkbox-row archived-toggle"><input type="checkbox" checked={showArchived} onChange={(e) => { const includeArchived = e.target.checked; setShowArchived(includeArchived); if (!includeArchived && selected?.is_sample && selected.archived_at) { setSelectedProject(null); setTokens([]); setEditing(false); } void refreshProjects(includeArchived).catch((err: unknown) => setError(apiErrorMessage(err))); }} /> Show archived projects</label>
           {showArchived && <ArchivedProjects projects={projects} onRestore={(p) => void changeProjectState(p, 'restore')} />}
@@ -250,7 +265,7 @@ export function App() {
           {editing || createFromBanner ? <ProjectForm key={selected?.id ?? 'new'} project={selected} busy={busy} onCancel={() => { setEditing(false); if (createFromBanner) navigate('/'); }} onSubmit={saveProject} /> : selected ? <>
             <section className="panel detail-panel" aria-labelledby="project-detail-title">
               <div className="panel-heading"><div><div className="eyebrow">PROJECT SETTINGS</div><h2 id="project-detail-title">{selected.name} {selected.is_sample && <SampleBadge />}</h2><p className="subtle">{selected.description || 'No description'}</p></div><div className="button-row"><a className="text-button" href={`/settings?project=${encodeURIComponent(selected.id)}#export`} onClick={event=>{event.preventDefault();navigate(`/settings?project=${encodeURIComponent(selected.id)}#export`)}}>Export feedback</a><button className="quiet-button" onClick={() => setEditing(true)}>Edit</button>{selected.archived_at ? <button className="quiet-button" onClick={() => void changeProjectState(selected, 'restore')}>Restore</button> : <button className="danger-button" onClick={() => window.confirm(`Archive “${selected.name}”? This disables its tokens but keeps settings and history.`) && void changeProjectState(selected, 'archive')}>Archive</button>}</div></div>
-              <dl className="settings-summary"><div><dt>Slug</dt><dd>{selected.slug}</dd></div><div><dt>Status</dt><dd>{selected.archived_at ? 'Archived' : selected.is_active ? 'Active' : 'Disabled'}</dd></div><div><dt>Corrections policy</dt><dd>{selected.settings.corrections?.enabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Deduplication</dt><dd>{selected.settings.deduplication?.mode ?? (selected.settings.deduplication?.enabled === false ? 'Disabled' : 'Exact')}</dd></div></dl>
+              <dl className="settings-summary"><div><dt>Slug</dt><dd>{selected.slug}</dd></div><div><dt>Status</dt><dd>{selected.archived_at ? 'Archived' : selected.is_active ? 'Active' : 'Disabled'}</dd></div>{!selected.is_sample && <div><dt>Reports</dt><dd><LastRealReport at={selected.last_real_report_at} /></dd></div>}<div><dt>Corrections policy</dt><dd>{selected.settings.corrections?.enabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Deduplication</dt><dd>{selected.settings.deduplication?.mode ?? (selected.settings.deduplication?.enabled === false ? 'Disabled' : 'Exact')}</dd></div></dl>
             </section>
             {selected.is_sample ? <section className="panel"><p>Sample projects can't have tokens or receive events. Create your own project to connect an app.</p><button onClick={() => { setSelectedProject(null); setEditing(true); }}>Create a project</button></section> : <><section className="panel" aria-labelledby="tokens-title"><div className="panel-heading"><div><div className="eyebrow">CREDENTIALS</div><h2 id="tokens-title">Project tokens</h2></div></div>
               {!selected.archived_at && <form className="token-form" onSubmit={createToken}>
@@ -261,7 +276,7 @@ export function App() {
                 {showGapReadWarning && <p className="inline-note" role="status">This token can report and read gaps. Use separate tokens.</p>}
                 {tokenFormError && <p className="error-message" role="alert">{tokenFormError}</p>}
               </form>}
-              {tokens.length === 0 ? <div className="empty-inline">No tokens have been issued for this project.</div> : <div className="table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Scopes</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Actions</th></tr></thead><tbody>{tokens.map((token) => <tr key={token.id} className={token.revoked_at ? 'revoked-row' : ''}><th scope="row">{token.name}<small>{token.prefix}… {token.revoked_at ? ' · Revoked' : ''}</small></th><td>{token.scopes.map((scope) => <code className="scope-chip" key={scope}>{scope}</code>)}</td><td>{date(token.created_at)}</td><td>{date(token.last_used_at)}</td><td>{!token.revoked_at && <button className="text-button" disabled={busy || Boolean(selected.archived_at)} onClick={() => void revokeToken(token)}>Revoke</button>}</td></tr>)}</tbody></table></div>}
+              {tokens.length === 0 ? <div className="empty-inline">No tokens have been issued for this project.</div> : <div className="table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Scopes</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Actions</th></tr></thead><tbody>{tokens.map((token) => <tr key={token.id} className={token.revoked_at ? 'revoked-row' : ''}><th scope="row">{token.name}<small>{token.prefix}… {token.revoked_at ? ' · Revoked' : ''}</small></th><td>{token.scopes.map((scope) => <code className="scope-chip" key={scope}>{scope}</code>)}</td><td>{date(token.created_at)}</td><td>{date(token.last_used_at)}</td><td><TokenExpiry token={token} /></td><td>{!token.revoked_at && <button className="text-button" disabled={busy || Boolean(selected.archived_at)} onClick={() => void revokeToken(token)}>Revoke</button>}</td></tr>)}</tbody></table></div>}
               {createdToken && <div className="secret-reveal" id="new-token-reveal" role="alert"><strong>Copy this token now</strong><p>This secret is shown once. Store it securely; it cannot be retrieved later.</p><label htmlFor="new-token">New token</label><div className="copy-row"><input id="new-token" readOnly value={createdToken.token} onFocus={(e) => e.currentTarget.select()} /><button type="button" className="quiet-button" onClick={() => void navigator.clipboard?.writeText(createdToken.token).then(() => setNotice('Token copied to clipboard.')).catch(() => setNotice('Select and copy the token manually.'))}>Copy token</button></div><button className="quiet-button dismiss-button" onClick={() => setCreatedToken(null)}>I have saved it</button></div>}
             </section>
               <ConnectPanel key={selected.id} correctionsEnabled={Boolean(selected.settings.corrections?.enabled)} archived={Boolean(selected.archived_at)} isSample={Boolean(selected.is_sample)} projectId={selected.id} /></>}
