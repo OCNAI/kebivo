@@ -78,6 +78,18 @@ describe('authenticated dashboard', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Configured origins: https://admin.example.org');
   });
 
+  it('reports wrong credentials on sign-in without expiring a session', async () => {
+    globalThis.fetch = vi.fn(async input => String(input).endsWith('/auth/session')
+      ? new Response(JSON.stringify({ detail: 'Authentication required' }), { status: 401 })
+      : new Response(JSON.stringify({ detail: 'Invalid email or password' }), { status: 401 })) as typeof fetch;
+    await act(async () => { root.render(<App />); await new Promise(resolve => setTimeout(resolve, 0)); });
+    const expired = vi.fn(); addEventListener('session-expired', expired);
+    await act(async () => { container.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise(resolve => setTimeout(resolve, 0)); });
+    removeEventListener('session-expired', expired);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Wrong email or password.');
+    expect(expired).not.toHaveBeenCalled();
+  });
+
   it('shows how long to wait when sign-in is throttled', async () => {
     globalThis.fetch = vi.fn(async input => String(input).endsWith('/auth/session')
       ? new Response(JSON.stringify({ detail: 'Authentication required' }), { status: 401 })
@@ -530,7 +542,10 @@ describe('feedback inbox', () => {
     history.replaceState({},'', '/');
     globalThis.fetch=vi.fn(async input=>{const url=String(input); if(url.endsWith('/auth/session'))return new Response(JSON.stringify({admin:{id:'a1',email:'admin@example.org'},csrf_token:'csrf'})); if(url.endsWith('/projects?limit=100'))return new Response(JSON.stringify({items:[],next_cursor:null})); if(url.endsWith('/admin/groups/summary'))return new Response(JSON.stringify({total_groups:0,total_events:0,groups_by_status:{},failed_deliveries_last_24h:0,top_open_gaps:[]})); if(url.includes('/admin/groups?'))return new Response(JSON.stringify({detail:'Authentication required'}),{status:401}); return new Response('{}');}) as typeof fetch;
     await act(async()=>{root.render(<App/>); await new Promise(r=>setTimeout(r,0));});
+    const expired=vi.fn(); addEventListener('session-expired',expired);
     await act(async()=>{container.querySelector<HTMLAnchorElement>('.top-nav a[href="/inbox"]')!.click(); await new Promise(r=>setTimeout(r,0));});
+    removeEventListener('session-expired',expired);
+    expect(expired).toHaveBeenCalled();
     expect(container.querySelector('#password')).not.toBeNull();
   });
   it('saves default tags and displays normalized slugs and 422 errors', async () => {
