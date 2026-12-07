@@ -77,7 +77,7 @@ function LegacyEventLink({ eventId, navigate }: { eventId: string; navigate: (ur
 
 export function App() {
   const [route, setRoute] = React.useState(location.pathname + location.search + location.hash);
-  const routeUrl = new URL(route, location.origin);
+  const routeUrl = new URL(location.origin + route);
   const [setupToken] = React.useState(() => {
     return takeSetupTokenFromLocation();
   });
@@ -143,16 +143,16 @@ export function App() {
 
   // Apply ?project= once per navigation, so picking another project afterwards sticks.
   React.useEffect(() => {
-    if (appliedRoute.current === route) return;
-    const projectId = new URL(route, location.origin).searchParams.get('project');
+    if (!adminPresent || appliedRoute.current === route) return;
+    const projectId = new URL(location.origin + route).searchParams.get('project');
     const project = projectId ? projects.find((item) => item.id === projectId) : undefined;
     if (projectId && !project) return; // projects are still loading
     appliedRoute.current = route;
     if (project && selected?.id !== project.id) queueMicrotask(() => void selectProject(project));
-  }, [projects, route, selectProject, selected?.id]);
+  }, [adminPresent, projects, route, selectProject, selected?.id]);
 
   React.useEffect(() => {
-    const url = new URL(route, location.origin);
+    const url = new URL(location.origin + route);
     const projectId = url.searchParams.get('project');
     if (url.hash === '#routing' && projectId && selected?.id === projectId) {
       requestAnimationFrame(() => {

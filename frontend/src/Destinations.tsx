@@ -183,6 +183,9 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
       setMode(fresh.delivery_mode);
       setNotice("");
       setOnceSecret("");
+      setUsageProjectId("");
+      setChoosingUsageProject(false);
+      setUsageNotice("");
     } catch (e) {
       setError(message(e));
     }
@@ -486,6 +489,8 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
   // The built-in inbox lists every report without routing, and sample destinations never send.
   const unused = (item: Destination) =>
     usageReady && !item.is_system && !item.is_sample && !destinationIsUsed(item.id, projects, rulesByProject);
+  // `selected` keeps its old state after Enable/Disable in the table; `items` is refreshed.
+  const selectedEnabled = (items.find(item => item.id === selected?.id) ?? selected)?.enabled;
   const selectableProjects = projects.filter(project => !project.is_sample && !project.archived_at);
   return (
     <main className="dashboard-main">
@@ -626,12 +631,14 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
             <div className="panel-heading">
               <h2 id="detail-title">{selected.name} {selected.is_sample && <SampleBadge />}</h2>
               <div className="button-row">
-                <button
-                  className="quiet-button"
-                  onClick={() => void edit(selected)}
-                >
-                  Edit
-                </button>
+                {!selected.is_system && (
+                  <button
+                    className="quiet-button"
+                    onClick={() => void edit(selected)}
+                  >
+                    Edit
+                  </button>
+                )}
                 {selected.type === "webhook" && selected.config.signing && (
                   <button
                     className="quiet-button"
@@ -648,12 +655,15 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
                 : selected.type.toUpperCase()}{" "}
               · {modeLabel(selected.delivery_mode)}
               {scheduleLabel(selected)}
+              {!selectedEnabled && " · Disabled"}
             </p>
             {(unused(selected) || Boolean(usageNotice)) && (
               <div className="empty-card unused-destination" role="group" aria-labelledby="unused-destination-title">
                 <h3 id="unused-destination-title">{unused(selected) ? "Nothing is sent here yet" : "Reports are routed here"}</h3>
                 <p>{unused(selected) ? "Choose a project to use this destination as its fallback. It will receive reports when no routing rule matches." : "This destination is used by a project's routing."}</p>
-                {unused(selected) && (!choosingUsageProject ? (
+                {unused(selected) && (!selectedEnabled ? (
+                  <p className="inline-note">Enable this destination first.</p>
+                ) : !choosingUsageProject ? (
                   <button onClick={() => { setChoosingUsageProject(true); setUsageProjectId(""); setUsageNotice(""); }}>Send a project's reports here</button>
                 ) : !selectableProjects.length ? (
                   <p className="inline-note">Create a project on the Dashboard first.</p>

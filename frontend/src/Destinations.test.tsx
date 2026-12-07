@@ -178,6 +178,66 @@ describe("Destinations admin UI", () => {
     await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
     expect(navigate).toHaveBeenCalledWith("/?project=p1#routing");
   });
+  const press = async (label: string, scope: ParentNode = container) => {
+    await act(async () => {
+      [...scope.querySelectorAll("button")].find(button => button.textContent === label)!.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  };
+  function serve(destinations: (typeof hook | typeof inbox)[]) {
+    let fallback: string | null = null;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = String(input), method = String(init?.method ?? "GET");
+      const project = { id: "p1", name: "Support", fallback_destination_id: fallback };
+      const one = destinations.findIndex(item => path.endsWith(`/destinations/${item.id}`));
+      if (one >= 0) {
+        if (method === "PATCH") destinations[one] = { ...destinations[one], ...JSON.parse(String(init?.body)) };
+        return new Response(JSON.stringify(destinations[one]));
+      }
+      if (path.endsWith("/destinations")) return new Response(JSON.stringify({ items: destinations }));
+      if (path.endsWith("/projects?limit=100")) return new Response(JSON.stringify({ items: [project], next_cursor: null }));
+      if (path.endsWith("/projects/p1/routing-rules")) return new Response(JSON.stringify({ items: [] }));
+      if (path.endsWith("/projects/p1")) {
+        if (method === "PATCH") fallback = JSON.parse(String(init?.body)).fallback_destination_id;
+        return new Response(JSON.stringify({ ...project, fallback_destination_id: fallback }));
+      }
+      return new Response("{}");
+    }) as typeof fetch;
+  }
+  const detail = () => container.querySelector<HTMLElement>('[aria-labelledby="detail-title"]')!;
+  it("asks to enable a disabled destination before using it as a fallback", async () => {
+    serve([hook]);
+    await render();
+    await press("View");
+    await press("Send a project's reports here");
+    await press("Disable");
+    expect(detail().textContent).toContain("Disabled");
+    expect(detail().textContent).toContain("Enable this destination first");
+    expect(detail().textContent).not.toContain("Use as fallback destination");
+    expect(detail().textContent).not.toContain("Send a project's reports here");
+    await press("Enable");
+    expect(detail().textContent).not.toContain("Enable this destination first");
+  });
+  it("offers no Edit button when viewing the system inbox", async () => {
+    serve([inbox]);
+    await render();
+    await press("View");
+    expect([...detail().querySelectorAll("button")].map(button => button.textContent)).not.toContain("Edit");
+  });
+  it("does not carry the fallback notice over to another destination", async () => {
+    serve([hook, { ...hook, id: "other", name: "Other" }]);
+    await render();
+    await press("View");
+    await press("Send a project's reports here");
+    const select = container.querySelector<HTMLSelectElement>("#destination-project")!;
+    await act(async () => { select.value = "p1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await press("Use as fallback destination");
+    expect(detail().textContent).toContain("Support's reports will go here");
+    await press("Edit", container.querySelectorAll("tbody tr")[1]);
+    await act(async () => { container.querySelector<HTMLFormElement>("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(detail().textContent).toContain("Other");
+    expect(detail().textContent).not.toContain("Support's reports will go here");
+  });
   it("renders destination types, masked URL origin and system inbox actions", async () => {
     await render();
     expect(container.textContent).toContain("Built-in inbox");
