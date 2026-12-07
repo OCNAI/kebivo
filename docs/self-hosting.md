@@ -140,9 +140,10 @@ Failed logins are throttled over a 15-minute window. Throttled requests return `
 
 - Five failures for one e-mail from one IP address lock that e-mail on that address only. The same account can still sign in from another address.
 - Twenty failures from one IP address, for any e-mails, lock that address.
+- For login limits, IPv6 addresses in the same `/64` share one address bucket; IPv4 addresses are counted individually.
 - After ten failures for one e-mail from all addresses, each further attempt waits after the last failure: 1 second, doubling up to 60 seconds. This slows guessing from many addresses to about one attempt a minute. An address that signed in to that e-mail in the last 30 days skips this delay, but not the two locks above. So an attacker with many addresses can still make the administrator wait at a new address, but not at the one they usually sign in from.
 
-Behind a proxy, set `TRUSTED_PROXY_IPS`, or every client shares the proxy's address and its limits.
+Behind a proxy, set `TRUSTED_PROXY_IPS`. If it is unset, every client shares the proxy's address, so one client's failed logins can lock everyone out.
 
 To reset a lost password, or to get back in while failed attempts keep your address throttled (this signs out every session and clears the login throttle):
 

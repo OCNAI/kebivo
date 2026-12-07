@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
@@ -131,6 +132,19 @@ def _peer_ip(request: Request) -> str:
         if address not in request.app.state.settings.trusted_proxy_ips:
             return address
     return peer
+
+
+def _login_source_ip(request: Request) -> str:
+    source = _peer_ip(request)
+    try:
+        address = ipaddress.ip_address(source)
+    except ValueError:
+        return source
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return source
 
 
 def _login_wait(db: Session, identity_key: str, source_key: str) -> int:
@@ -331,7 +345,7 @@ def install_auth_routes(app: Any) -> None:
         email = normalize_email(body.email)
         settings = request.app.state.settings
         identity_key = _private_digest(settings, "email:" + email)
-        source_key = _private_digest(settings, "ip:" + _peer_ip(request))[:40]
+        source_key = _private_digest(settings, "ip:" + _login_source_ip(request))[:40]
 
         def throttled(wait: int) -> HTTPException:
             return HTTPException(
