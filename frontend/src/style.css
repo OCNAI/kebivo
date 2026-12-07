@@ -261,6 +261,11 @@ button:disabled, button[aria-disabled="true"] { opacity:1; color:#3d4942; backgr
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 .destination-form { gap:8px; max-width:760px; }
+.unused-destination { min-height:0; align-items:flex-start; gap:10px; margin:18px 0; padding:20px; text-align:left; }
+.unused-destination h3 { margin:0; }
+.unused-destination p { max-width:unset; }
+.destination-project-choice { display:grid; gap:8px; width:min(100%, 420px); }
+.destination-project-choice select { width:100%; min-width:0; }
 .destination-list { overflow:hidden; }
 .system-mark { display:block; color:#317051; font-size:10px; margin-top:4px; }
 .field-error { color:#873e3e; font-size:12px; }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A destination that no routing rule or project fallback uses now says **Nothing is sent here yet**. **View** it and choose **Send a project's reports here** to make it a project's fallback. A project that already has a fallback keeps it, and you get a link to its routing.
+- **Open routing** on a group's delivery history now selects that group's project and scrolls to its routing rules, without a reload. After following such a link, you can pick another project.
 - Login and per-address rate limits now resolve the client through trusted proxy chains, including proxies that append to `X-Forwarded-For`. Settings shows the address Kebivo sees for your current request. The image now starts Uvicorn with `--no-proxy-headers`, so only `TRUSTED_PROXY_IPS` decides which forwarded addresses count; keep that flag if you override the container command.
 
 - If Kebivo can't write to `/data`, such as a bind mount owned by root or a volume mounted `:ro`, the container exits with one line instead of a traceback: `Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart`. This happens whether the keys are generated or supplied. If `/data` stops being writable while Kebivo runs, `/health/ready` returns 503 with `"database": "not_writable"`. See [Data directory not writable](docs/self-hosting.md#data-directory-not-writable).

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Destinations } from "./Destinations";
+import { destinationIsUsed, Destinations } from "./Destinations";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const inbox = {
@@ -127,10 +127,57 @@ describe("Destinations admin UI", () => {
   });
   async function render() {
     await act(async () => {
-      root.render(<Destinations />);
+      root.render(<Destinations navigate={() => {}} />);
       await new Promise((r) => setTimeout(r, 0));
     });
   }
+  it("marks destinations used by enabled rules or project fallbacks", () => {
+    expect(destinationIsUsed("fallback", [{ id: "p1", name: "Project", fallback_destination_id: "fallback" }], {})).toBe(true);
+    expect(destinationIsUsed("rule-target", [{ id: "p2", name: "Other" }], { p2: [{ enabled: true, destination_ids: ["rule-target"] }] })).toBe(true);
+    expect(destinationIsUsed("disabled-target", [{ id: "p2", name: "Other" }], { p2: [{ enabled: false, destination_ids: ["disabled-target"] }] })).toBe(false);
+  });
+  it("sets an unused destination as a project's fallback", async () => {
+    let fallback: string | null = null;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = String(input), method = String(init?.method ?? "GET");
+      if (path.endsWith("/destinations")) return new Response(JSON.stringify({ items: [hook] }));
+      if (path.endsWith("/projects?limit=100")) return new Response(JSON.stringify({ items: [{ id: "p1", name: "Support", fallback_destination_id: fallback }], next_cursor: null }));
+      if (path.endsWith("/projects/p1/routing-rules")) return new Response(JSON.stringify({ items: [] }));
+      if (path.endsWith("/projects/p1") && method === "PATCH") { fallback = JSON.parse(String(init?.body)).fallback_destination_id; return new Response("{}"); }
+      if (path.endsWith("/projects/p1")) return new Response(JSON.stringify({ id: "p1", name: "Support", fallback_destination_id: fallback }));
+      return new Response("{}");
+    }) as typeof fetch;
+    await render();
+    expect(container.textContent).toContain("Nothing is sent here yet");
+    await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "View")!.click(); });
+    await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Send a project's reports here")!.click(); });
+    const select = container.querySelector<HTMLSelectElement>("#destination-project")!;
+    await act(async () => { select.value = "p1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Use as fallback destination")!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(fallback).toBe("hook");
+    expect(container.textContent).toContain("Support's reports will go here");
+  });
+  it("links to routing without replacing an existing project fallback", async () => {
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = String(input), method = String(init?.method ?? "GET");
+      if (path.endsWith("/destinations")) return new Response(JSON.stringify({ items: [hook] }));
+      if (path.endsWith("/projects?limit=100")) return new Response(JSON.stringify({ items: [{ id: "p1", name: "Support", fallback_destination_id: "other" }], next_cursor: null }));
+      if (path.endsWith("/projects/p1/routing-rules")) return new Response(JSON.stringify({ items: [] }));
+      if (path.endsWith("/projects/p1") && method === "PATCH") throw new Error("must not replace fallback");
+      if (path.endsWith("/projects/p1")) return new Response(JSON.stringify({ id: "p1", name: "Support", fallback_destination_id: "other" }));
+      return new Response("{}");
+    }) as typeof fetch;
+    const navigate = vi.fn();
+    await act(async () => { root.render(<Destinations navigate={navigate} />); await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "View")!.click(); });
+    await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Send a project's reports here")!.click(); });
+    const select = container.querySelector<HTMLSelectElement>("#destination-project")!;
+    await act(async () => { select.value = "p1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/?project=p1#routing"]')!;
+    expect(link).not.toBeNull();
+    await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+    expect(navigate).toHaveBeenCalledWith("/?project=p1#routing");
+  });
   it("renders destination types, masked URL origin and system inbox actions", async () => {
     await render();
     expect(container.textContent).toContain("Built-in inbox");
