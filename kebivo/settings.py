@@ -33,6 +33,18 @@ def _is_loopback_host(hostname: str | None) -> bool:
         return hostname in {"localhost", "localhost.localdomain"}
 
 
+def canonical_ip(value: str) -> str:
+    """Write an IP address one way, so a proxy matches however its address is written.
+
+    IPv4-mapped IPv6 (``::ffff:10.0.0.5``) becomes plain IPv4; IPv6 is compressed.
+    Raises ValueError when ``value`` is not an IP address.
+    """
+    address = ipaddress.ip_address(value.strip())
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(address)
+
+
 PROXY_WARNING = (
     "Login limits and rate limits see one address for every client. "
     "List every proxy hop in TRUSTED_PROXY_IPS; appending proxies are supported."
@@ -226,9 +238,7 @@ class Settings:
         try:
             trusted_proxy_ips = tuple(
                 dict.fromkeys(
-                    str(ipaddress.ip_address(value.strip()))
-                    for value in proxy_raw.split(",")
-                    if value.strip()
+                    canonical_ip(value) for value in proxy_raw.split(",") if value.strip()
                 )
             )
         except ValueError as exc:
