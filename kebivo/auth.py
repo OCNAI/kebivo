@@ -368,9 +368,18 @@ def install_auth_routes(app: Any) -> None:
             db.rollback()
             raise throttled(wait)
 
-        attempt_count = db.scalar(select(func.count()).select_from(LoginAttempt)) or 0
-        if attempt_count >= 20_000:
-            # Keep sign-ins: they mark known sources and need the right password.
+        # Cap failures only. Sign-ins mark known sources and need the right
+        # password, so they are kept and must not count toward the cap, or
+        # enough of them would delete every failure and switch off the lockout.
+        failure_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(LoginAttempt)
+                .where(LoginAttempt.succeeded.is_(False))
+            )
+            or 0
+        )
+        if failure_count >= 20_000:
             oldest_ids = (
                 select(LoginAttempt.id)
                 .where(LoginAttempt.succeeded.is_(False))

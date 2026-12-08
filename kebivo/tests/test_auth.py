@@ -10,13 +10,14 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from starlette.requests import Request
 
 from kebivo import retention
 from kebivo.app import create_app
 from kebivo.auth import (
     COOKIE_NAME,
+    LOGIN_LIMIT,
     LOGIN_SOURCE_LIMIT,
     _digest,
     _peer_ip,
@@ -141,6 +142,22 @@ def test_expired_session_and_wrong_origin_are_rejected(tmp_path: Path) -> None:
         row.last_seen_at = datetime.now(UTC) - timedelta(minutes=31)
     assert client.get("/api/v1/auth/session").status_code == 401
     app.state.engine.dispose()
+
+
+def add_failures(app: FastAPI, email: str, count: int) -> None:
+    """Record failures for one email from many addresses, all at the current time."""
+    settings = app.state.settings
+    now = datetime.now(UTC)
+    with app.state.session_factory.begin() as db:
+        db.add_all(
+            LoginAttempt(
+                email=_private_digest(settings, f"email:{email}"),
+                ip_address=_private_digest(settings, f"ip:198.51.100.{index}")[:40],
+                succeeded=False,
+                attempted_at=now,
+            )
+            for index in range(count)
+        )
 
 
 def login_from(app: FastAPI, address: str, email: str, password: str) -> Any:
@@ -301,11 +318,36 @@ def test_known_address_survives_retention(tmp_path: Path) -> None:
     with app.state.session_factory.begin() as db:
         db.execute(update(LoginAttempt).values(attempted_at=datetime.now(UTC) - timedelta(days=1)))
     retention.run(app.state.session_factory, app.state.settings)
-    for index in range(30):
-        login_from(app, f"198.51.100.{index}", "admin@example.test", "wrong")
+    add_failures(app, "admin@example.test", 30)
     stranger = login_from(app, "198.51.100.200", "admin@example.test", "long-test-password")
     assert stranger.status_code == 429
     assert login_from(app, home, "admin@example.test", "long-test-password").status_code == 200
+    app.state.engine.dispose()
+
+
+def test_stored_sign_ins_do_not_switch_off_the_lockout(tmp_path: Path) -> None:
+    _, app = make_client(tmp_path)
+    settings = app.state.settings
+    day_ago = datetime.now(UTC) - timedelta(days=1)
+    with app.state.session_factory.begin() as db:
+        db.execute(
+            insert(LoginAttempt),
+            [
+                {
+                    "id": f"signed-in-{index}",
+                    "email": _private_digest(settings, f"email:user{index}@example.test"),
+                    "ip_address": _private_digest(settings, f"ip:10.0.{index // 250}.1")[:40],
+                    "succeeded": True,
+                    "attempted_at": day_ago,
+                }
+                for index in range(20_000)
+            ],
+        )
+    codes = [
+        login_from(app, "192.0.2.10", "admin@example.test", "wrong").status_code
+        for _ in range(LOGIN_LIMIT + 3)
+    ]
+    assert codes == [401] * LOGIN_LIMIT + [429] * 3
     app.state.engine.dispose()
 
 
