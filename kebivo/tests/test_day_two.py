@@ -164,7 +164,8 @@ def test_history_features_work_after_a_retention_run(tmp_path: Path) -> None:
     [new_digest] = [row for row in queued if row.id != latest]
     assert (new_digest.destination_id, new_digest.project_id) == (destination_id, project["id"])
     assert new_digest.digest_period_start == slot
-    assert new_digest.digest_period_end == slot + timedelta(days=7)
+    next_slot = digest.latest_slot(now + timedelta(days=7), anchor.weekday(), anchor.hour)
+    assert new_digest.digest_period_end == next_slot
     with app.state.session_factory() as db:
         message: dict[str, Any] = digest.payload(db, new_digest, None)
     assert [group["question"] for group in message["top_groups"]] == [
