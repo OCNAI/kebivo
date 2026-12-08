@@ -2,6 +2,9 @@
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+from sqlalchemy import event
 
 from kebivo.tests.test_feedback_submission import post, setup
 from kebivo.tests.test_group_follow_up import QUESTION, _group, _resolve
@@ -136,6 +139,52 @@ def test_resolved_group_reports_project_traffic_since_the_resolve(tmp_path: Path
     # Open groups do not carry the line.
     other = client.get("/api/v1/admin/groups", params={"status": "open"}).json()["items"][0]
     assert "reports_since_resolved" not in client.get(f"/api/v1/admin/groups/{other['id']}").json()
+    app.state.engine.dispose()
+
+
+def test_inbox_counts_reports_since_resolved_per_project_not_per_row(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    assert client.post("/api/v1/admin/sample-data", headers=write_headers(client)).is_success
+    _group(client, project["id"], token)  # exact matching, so each question is its own group
+
+    def resolve_new(question: str) -> str:
+        event_id = post(client, token, {**QUESTION, "question": question}).json()["event_id"]
+        group_id = str(client.get(f"/api/v1/admin/feedback/{event_id}").json()["group"]["id"])
+        _resolve(client, group_id)
+        return group_id
+
+    def resolved_rows() -> tuple[dict[str, Any], int]:
+        statements: list[str] = []
+
+        def record(*args: Any) -> None:
+            statements.append(args[2])
+
+        event.listen(app.state.engine, "before_cursor_execute", record)
+        try:
+            response = client.get("/api/v1/admin/groups", params={"status": "resolved"})
+        finally:
+            event.remove(app.state.engine, "before_cursor_execute", record)
+        items = response.json()["items"]
+        return {item["id"]: item for item in items}, len(statements)
+
+    first = resolve_new("First fix?")
+    post(client, token, OTHER)
+    second = resolve_new("Second fix?")
+    post(client, token, OTHER)
+    post(client, token, OTHER)
+    third = resolve_new("Third fix?")
+    client.post(f"/api/v1/projects/{project['id']}/test-event", headers=write_headers(client))
+    rows, few = resolved_rows()
+    # Each count covers every later report, including the next resolve's own report.
+    assert [rows[group]["reports_since_resolved"] for group in (first, second, third)] == [5, 3, 0]
+    sample = [row for row in rows.values() if row["project"]["id"] != project["id"]]
+    assert sample and all(row["reports_since_resolved"] is None for row in sample)
+    for n in range(6):
+        resolve_new(f"Later fix {n}?")
+    rows, many = resolved_rows()
+    assert len(rows) == len(sample) + 9
+    assert rows[first]["reports_since_resolved"] == 11
+    assert many == few
     app.state.engine.dispose()
 
 
