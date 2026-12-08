@@ -351,6 +351,42 @@ def test_stored_sign_ins_do_not_switch_off_the_lockout(tmp_path: Path) -> None:
     app.state.engine.dispose()
 
 
+def test_failure_cap_never_deletes_stored_sign_ins(tmp_path: Path) -> None:
+    _, app = make_client(tmp_path)
+    settings = app.state.settings
+    now = datetime.now(UTC)
+    with app.state.session_factory.begin() as db:
+        # The sign-in is the oldest row, so an unfiltered prune would take it first.
+        db.execute(
+            insert(LoginAttempt),
+            [
+                {
+                    "id": "signed-in",
+                    "email": _private_digest(settings, "email:admin@example.test"),
+                    "ip_address": _private_digest(settings, "ip:192.0.2.50")[:40],
+                    "succeeded": True,
+                    "attempted_at": now - timedelta(days=2),
+                },
+                *(
+                    {
+                        "id": f"failed-{index}",
+                        "email": _private_digest(settings, f"email:user{index}@example.test"),
+                        "ip_address": _private_digest(settings, f"ip:10.0.{index // 250}.1")[:40],
+                        "succeeded": False,
+                        "attempted_at": now - timedelta(days=1),
+                    }
+                    for index in range(20_000)
+                ),
+            ],
+        )
+    assert login_from(app, "192.0.2.10", "admin@example.test", "wrong").status_code == 401
+    with app.state.session_factory() as db:
+        assert db.get(LoginAttempt, "signed-in") is not None
+        failures = db.scalars(select(LoginAttempt.id).where(LoginAttempt.succeeded.is_(False)))
+        assert len(failures.all()) == 20_000 - 1_000 + 1
+    app.state.engine.dispose()
+
+
 def test_wrong_origin_without_allowed_origins_points_to_https_or_a_tunnel(
     tmp_path: Path,
 ) -> None:
