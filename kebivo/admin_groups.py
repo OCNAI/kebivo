@@ -10,7 +10,20 @@ from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import DateTime, Integer, and_, bindparam, case, distinct, func, or_, select, text
+from sqlalchemy import (
+    DateTime,
+    Integer,
+    and_,
+    bindparam,
+    case,
+    distinct,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    union_all,
+)
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -221,22 +234,44 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
     }
 
 
-def _reports_since(db: Session, project: Project, since: datetime) -> int | None:
-    """Real reports from the project since a resolve; zero suggests the integration went quiet."""
-    if project.is_sample:
-        return None
-    return (
-        db.scalar(
-            select(func.count())
-            .select_from(FeedbackEvent)
-            .where(
-                FeedbackEvent.project_id == project.id,
+def _reports_since_resolved(
+    db: Session, resolved: list[tuple[FeedbackGroup, Project]]
+) -> dict[str, int | None]:
+    """Real reports from each group's project since it was resolved; zero suggests the
+    integration went quiet.
+
+    One statement per project rather than per row: it counts the reports between each pair
+    of neighbouring resolve times, so the project's recent history is read once, and the
+    count since a resolve is the sum of the buckets after it.
+    """
+    result: dict[str, int | None] = {}
+    by_project: dict[str, dict[str, datetime]] = {}
+    for group, project in resolved:
+        if project.is_sample:
+            result[group.id] = None
+        else:
+            since = _utc(group.resolved_at or group.status_changed_at)
+            by_project.setdefault(project.id, {})[group.id] = since
+    for project_id, since_by_group in by_project.items():
+        times = sorted(set(since_by_group.values()))
+        buckets = []
+        for index, since in enumerate(times):
+            bucket = select(literal(index), func.count()).where(
+                FeedbackEvent.project_id == project_id,
                 FeedbackEvent.created_at >= since,
                 ~is_test_event(),
             )
-        )
-        or 0
-    )
+            if index + 1 < len(times):
+                bucket = bucket.where(FeedbackEvent.created_at < times[index + 1])
+            buckets.append(bucket)
+        counts = {index: count for index, count in db.execute(union_all(*buckets)).all()}
+        total, since_time = 0, {}
+        for index in reversed(range(len(times))):
+            total += counts.get(index, 0)
+            since_time[times[index]] = total
+        for group_id, since in since_by_group.items():
+            result[group_id] = since_time[since]
+    return result
 
 
 def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, Any]]:
@@ -493,11 +528,11 @@ def install_admin_group_routes(app: Any) -> None:
         tags_by_group = _tag_rows(db, ids)
         summaries = _delivery_summaries(db, ids)
         follow = _follow_up(db, [group for group, _, _ in page])
-        for group, project, _ in page:
-            if group.status == "resolved":
-                follow[group.id]["reports_since_resolved"] = _reports_since(
-                    db, project, _utc(group.resolved_at or group.status_changed_at)
-                )
+        since_resolved = _reports_since_resolved(
+            db, [(group, project) for group, project, _ in page if group.status == "resolved"]
+        )
+        for group_id, count in since_resolved.items():
+            follow[group_id]["reports_since_resolved"] = count
         next_cursor = None
         if len(rows) > limit:
             last = page[-1][0]
@@ -647,9 +682,9 @@ def install_admin_group_routes(app: Any) -> None:
             since = datetime.fromisoformat(reopened["resolved_at"] or reopened["reopened_at"])
             reopened["report"] = _reopening_report(db, group.id, since)
         elif group.status == "resolved":
-            follow_up["reports_since_resolved"] = _reports_since(
-                db, project, _utc(group.resolved_at or group.status_changed_at)
-            )
+            follow_up["reports_since_resolved"] = _reports_since_resolved(db, [(group, project)])[
+                group.id
+            ]
         notes = db.scalars(
             select(FeedbackGroupNote)
             .where(FeedbackGroupNote.group_id == group.id)

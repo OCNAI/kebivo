@@ -353,6 +353,38 @@ def test_status_change_alone_sends_a_digest(tmp_path: Path) -> None:
     assert message["resolved_count"] == 1
 
 
+def test_status_change_in_an_unrelated_project_is_not_summarized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    group = world.group(project, "Routed weeks ago", 3, timedelta(days=20))
+    with world.factory() as db:
+        unrelated = Project(name="Elsewhere", slug="elsewhere")
+        db.add(unrelated)
+        db.commit()
+        unrelated_id = unrelated.id
+    other = world.group(unrelated_id, "Never routed here", 2, timedelta(days=20))
+    world.route_all()
+    world.status(group, "open", "resolved", timedelta(hours=1))
+    world.status(other, "open", "resolved", timedelta(hours=1))
+    summarized: list[str] = []
+    summary = digest._summary
+
+    def spy(db: Session, destination_id: str, project_id: str, *args: Any) -> dict[str, Any]:
+        summarized.append(project_id)
+        return summary(db, destination_id, project_id, *args)
+
+    monkeypatch.setattr(digest, "_summary", spy)
+    with world.factory() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        assert digest.queue_due(db) == 1
+        db.commit()
+    assert summarized == [project]
+    [row] = world.digests()
+    assert row.project_id == project
+
+
 def test_slack_and_email_render_digest(monkeypatch: Any) -> None:
     message = digest.test_digest_payload()
     message["top_groups"][0]["url"] = "https://kebivo.example/inbox/groups/g"
