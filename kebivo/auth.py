@@ -380,7 +380,7 @@ def install_auth_routes(app: Any) -> None:
             db.execute(delete(LoginAttempt).where(LoginAttempt.id.in_(oldest_ids)))
         stale_ids = (
             select(LoginAttempt.id)
-            .where(LoginAttempt.attempted_at < now_utc() - timedelta(days=30))
+            .where(LoginAttempt.attempted_at < now_utc() - LOGIN_KNOWN_SOURCE)
             .order_by(LoginAttempt.attempted_at)
             .limit(500)
         )

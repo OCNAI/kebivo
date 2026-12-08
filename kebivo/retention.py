@@ -16,6 +16,7 @@ from kebivo.admin_group_membership import (
     delete_feedback_event,
 )
 from kebivo.admin_group_transactions import begin_group_write
+from kebivo.auth import LOGIN_KNOWN_SOURCE, LOGIN_WINDOW
 from kebivo.models import (
     AdminSession,
     AuditEvent,
@@ -62,7 +63,8 @@ def cutoffs(settings: Settings, now: datetime) -> dict[str, datetime | None]:
         else None,
         "admin_sessions": now,
         "idempotency_records": now,
-        "login_attempts": now - timedelta(minutes=15),
+        "login_attempts": now - LOGIN_WINDOW,
+        "login_sign_ins": now - LOGIN_KNOWN_SOURCE,
     }
 
 
@@ -113,6 +115,14 @@ def _expired_digest_condition(cutoff: datetime) -> Any:
             .limit(1)
             .scalar_subquery()
         )
+    )
+
+
+def _expired_login_condition(limits: dict[str, datetime | None]) -> Any:
+    # The login throttle looks back this far for a sign-in from the same address.
+    return or_(
+        LoginAttempt.attempted_at < limits["login_sign_ins"],
+        LoginAttempt.succeeded.is_(False) & (LoginAttempt.attempted_at < limits["login_attempts"]),
     )
 
 
@@ -185,11 +195,18 @@ def preview(
         for name, model, column in (
             ("admin_sessions", AdminSession, AdminSession.expires_at),
             ("idempotency_records", IdempotencyRecord, IdempotencyRecord.expires_at),
-            ("login_attempts", LoginAttempt, LoginAttempt.attempted_at),
         ):
             counts[name] = (
                 db.scalar(select(func.count()).select_from(model).where(column < limits[name])) or 0
             )
+        counts["login_attempts"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(LoginAttempt)
+                .where(_expired_login_condition(limits))
+            )
+            or 0
+        )
     return counts
 
 
@@ -319,9 +336,11 @@ def run(
         for name, model, column in (
             ("admin_sessions", AdminSession, AdminSession.expires_at),
             ("idempotency_records", IdempotencyRecord, IdempotencyRecord.expires_at),
-            ("login_attempts", LoginAttempt, LoginAttempt.attempted_at),
         ):
             counts[name] = _delete_rows(factory, model, column < limits[name], stop)
+        counts["login_attempts"] = _delete_rows(
+            factory, LoginAttempt, _expired_login_condition(limits), stop
+        )
         with factory() as db:
             begin_group_write(db)
             row = db.get(MaintenanceRun, run_id)

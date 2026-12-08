@@ -12,7 +12,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from kebivo.admin_group_membership import delete_feedback_event
@@ -26,6 +26,7 @@ from kebivo.models import (
     FeedbackEvent,
     FeedbackGroup,
     FeedbackGroupMember,
+    LoginAttempt,
     MaintenanceRun,
     ProcessingJob,
 )
@@ -356,6 +357,35 @@ def test_attempt_pruning_preserves_delivery_state_and_number(tmp_path: Path) -> 
     assert retried.status_code == 200, retried.text
     assert retried.json()["attempt_count"] == 3
     assert [attempt["attempt_number"] for attempt in retried.json()["attempts"]] == [3]
+
+
+def test_login_attempts_keep_sign_ins_for_the_known_source_window(tmp_path: Path) -> None:
+    _, app, _, _ = setup(tmp_path)
+    now = datetime(2026, 7, 1, tzinfo=UTC)
+    rows = {
+        ("failed", timedelta(minutes=16)): False,
+        ("failed", timedelta(minutes=14)): True,
+        ("signed_in", timedelta(minutes=16)): True,
+        ("signed_in", timedelta(days=29)): True,
+        ("signed_in", timedelta(days=31)): False,
+    }
+    with app.state.session_factory.begin() as db:
+        db.execute(delete(LoginAttempt))  # drop setup's own sign-in
+        db.add_all(
+            LoginAttempt(
+                email=f"{kind}-{age}",
+                ip_address="source",
+                succeeded=kind == "signed_in",
+                attempted_at=now - age,
+            )
+            for kind, age in rows
+        )
+    expected = sum(not kept for kept in rows.values())
+    assert preview(app.state.session_factory, app.state.settings, now)["login_attempts"] == expected
+    assert run(app.state.session_factory, app.state.settings, now)["login_attempts"] == expected
+    with app.state.session_factory() as db:
+        left = set(db.scalars(select(LoginAttempt.email)))
+    assert left == {f"{kind}-{age}" for (kind, age), kept in rows.items() if kept}
 
 
 def test_dry_run_and_settings_disclose_no_secret(tmp_path: Path) -> None:

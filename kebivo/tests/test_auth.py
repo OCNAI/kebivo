@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from starlette.requests import Request
 
+from kebivo import retention
 from kebivo.app import create_app
 from kebivo.auth import (
     COOKIE_NAME,
@@ -290,6 +291,21 @@ def test_known_address_skips_the_many_address_delay(tmp_path: Path) -> None:
     for _ in range(5):
         assert login_from(app, home, "admin@example.test", "wrong").status_code == 401
     assert login_from(app, home, "admin@example.test", "long-test-password").status_code == 429
+    app.state.engine.dispose()
+
+
+def test_known_address_survives_retention(tmp_path: Path) -> None:
+    _, app = make_client(tmp_path)
+    home = "192.0.2.50"
+    assert login_from(app, home, "admin@example.test", "long-test-password").status_code == 200
+    with app.state.session_factory.begin() as db:
+        db.execute(update(LoginAttempt).values(attempted_at=datetime.now(UTC) - timedelta(days=1)))
+    retention.run(app.state.session_factory, app.state.settings)
+    for index in range(30):
+        login_from(app, f"198.51.100.{index}", "admin@example.test", "wrong")
+    stranger = login_from(app, "198.51.100.200", "admin@example.test", "long-test-password")
+    assert stranger.status_code == 429
+    assert login_from(app, home, "admin@example.test", "long-test-password").status_code == 200
     app.state.engine.dispose()
 
 
