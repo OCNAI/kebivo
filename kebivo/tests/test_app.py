@@ -322,3 +322,10 @@ def test_proxy_warning_logged_once_at_startup(
     with TestClient(create_app(Settings("Kebivo", "test", None, str(tmp_path / "b.db")))):
         pass
     assert PROXY_WARNING not in caplog.text
+
+
+def test_trusted_proxy_ips_are_written_one_way() -> None:
+    configured = Settings.from_env(
+        {"TRUSTED_PROXY_IPS": " ::ffff:10.0.0.5, 10.0.0.5, 2001:0DB8:0:0:0:0:0:1 "}
+    )
+    assert configured.trusted_proxy_ips == ("10.0.0.5", "2001:db8::1")

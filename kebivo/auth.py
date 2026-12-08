@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from kebivo.models import AdminSession, AdminUser, AuditEvent, LoginAttempt, now_utc
-from kebivo.settings import Settings
+from kebivo.settings import Settings, canonical_ip
 
 COOKIE_NAME = "kebivo_admin_session"
 SESSION_SECONDS = 8 * 60 * 60
@@ -118,18 +118,22 @@ def wrong_origin_error(request: Request) -> HTTPException:
 
 
 def _peer_ip(request: Request) -> str:
-    peer = request.client.host if request.client else "unknown"
-    if peer not in request.app.state.settings.trusted_proxy_ips:
+    raw_peer = request.client.host if request.client else "unknown"
+    try:
+        peer = canonical_ip(raw_peer)
+    except ValueError:
+        peer = raw_peer
+    trusted = request.app.state.settings.trusted_proxy_ips
+    if peer not in trusted:
         return peer
-    import ipaddress
 
     forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
     for candidate in reversed(forwarded.split(",")):
         try:
-            address = str(ipaddress.ip_address(candidate.strip()))
+            address = canonical_ip(candidate)
         except ValueError:
             return peer
-        if address not in request.app.state.settings.trusted_proxy_ips:
+        if address not in trusted:
             return address
     return peer
 

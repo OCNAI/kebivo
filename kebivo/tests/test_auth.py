@@ -455,6 +455,12 @@ def test_parallel_wrong_logins_cannot_pass_the_lock_together(tmp_path: Path) -> 
             "10.0.0.5",
             "203.0.113.9",
         ),
+        (
+            [(b"x-forwarded-for", b"198.51.100.4, ::ffff:203.0.113.9, ::FFFF:10.0.0.4")],
+            ("10.0.0.5", "10.0.0.4"),
+            "::ffff:10.0.0.5",
+            "203.0.113.9",
+        ),
     ],
 )
 def test_forwarded_ip_trust_boundary(
@@ -535,3 +541,44 @@ def test_uvicorn_preserves_socket_peer_for_login_limits(
         server.should_exit = True
         thread.join(timeout=5)
         app.state.engine.dispose()
+
+
+@pytest.mark.parametrize("surface", ["login", "rest", "mcp"])
+@pytest.mark.parametrize(
+    ("peer", "trusted_proxy"),
+    [("::ffff:10.0.0.5", "10.0.0.5"), ("2001:0db8:0:0:0:0:0:1", "2001:db8::1")],
+)
+def test_trusted_proxy_matches_however_its_address_is_written(
+    tmp_path: Path, surface: str, peer: str, trusted_proxy: str
+) -> None:
+    settings = Settings.from_env(
+        {
+            "ENVIRONMENT": "test",
+            "SECRET_KEY": "test-secret-key-for-auth-tests-000000",
+            "DATABASE_PATH": str(tmp_path / "proxy-forms.db"),
+            "ALLOWED_ORIGINS": ORIGIN,
+            "TRUSTED_PROXY_IPS": trusted_proxy,
+            "FEEDBACK_RATE_LIMIT_PER_IP": "1",
+            "WORKER_ENABLED": "false",
+        }
+    )
+    app = create_app(settings)
+    Base.metadata.create_all(app.state.engine)
+    limit = LOGIN_SOURCE_LIMIT if surface == "login" else 1
+
+    def send(proxy: TestClient, client_ip: str, number: int) -> int:
+        headers = {"Origin": ORIGIN, "X-Forwarded-For": f"198.51.100.1, {client_ip}"}
+        if surface == "login":
+            body = {"email": f"user{number}@example.test", "password": "wrong"}
+            return proxy.post("/api/v1/auth/login", json=body, headers=headers).status_code
+        if surface == "rest":
+            return proxy.post("/api/v1/feedback", json={}, headers=headers).status_code
+        headers["Accept"] = "application/json, text/event-stream"
+        return proxy.post("/mcp", json={}, headers=headers).status_code
+
+    with TestClient(app, base_url=ORIGIN, client=(peer, 50000)) as proxy:
+        codes = [send(proxy, "203.0.113.9", number) for number in range(limit)]
+        assert 429 not in codes
+        assert send(proxy, "203.0.113.9", limit) == 429
+        assert send(proxy, "203.0.113.10", limit + 1) != 429
+    app.state.engine.dispose()

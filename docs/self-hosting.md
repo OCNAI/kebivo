@@ -75,7 +75,7 @@ A wrong-origin 403 lists configured `ALLOWED_ORIGINS` when set. With an empty li
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `APP_BIND_ADDRESS`, `APP_PORT` | `127.0.0.1`, `8000` | Compose only: the host address and port. Keep loopback behind a reverse proxy. |
-| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs whose `X-Forwarded-For` is used for client-IP login and rate limits. Forwarded headers from other peers are ignored. If `ALLOWED_ORIGINS` has a public `https://` origin and this is empty, the log and **Settings** warn that every client shares one address, so one client's failed logins can lock out the rest. |
+| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs (single addresses, not ranges) whose `X-Forwarded-For` is used for client-IP login and rate limits. Forwarded headers from other peers are ignored. If `ALLOWED_ORIGINS` has a public `https://` origin and this is empty, the log and **Settings** warn that every client shares one address, so one client's failed logins can lock out the rest. |
 | `MCP_ENABLED` | `true` | `false` removes `/mcp` at startup. |
 | `MCP_ALLOWED_HOSTS` | Empty | Extra `host` or `host:port` values accepted in the MCP `Host` header. Loopback and hosts from `ALLOWED_ORIGINS` are always allowed. |
 
@@ -178,10 +178,10 @@ Then:
 - Redirect HTTP to HTTPS.
 - Set `ALLOWED_ORIGINS=https://feedback.example.org`.
 - Set `TRUSTED_PROXY_IPS` to the proxy's peer address as the container sees it. With the proxy on the host and Docker's default bridge this is the bridge gateway, for example `172.17.0.1` (see `docker network inspect` for the Compose network's gateway).
-- List every proxy hop in `TRUSTED_PROXY_IPS`; proxies that append to `X-Forwarded-For` are supported.
+- List every proxy hop in `TRUSTED_PROXY_IPS`; proxies that append to `X-Forwarded-For` are supported. Each entry is a single address; ranges such as `10.0.0.0/8` are not supported. `10.0.0.5` also matches a proxy that connects as `::ffff:10.0.0.5`.
 - Keep the `Authorization` header and the original `Host` for `/mcp`. Because the host in `ALLOWED_ORIGINS` is already allowed for MCP, this setup needs no `MCP_ALLOWED_HOSTS`. If the public URL has a non-default port, include it.
 
-Caddy, Traefik or a cloud load balancer work the same way: TLS at the edge, the original `Host`, and every proxy hop in `TRUSTED_PROXY_IPS`.
+Caddy, Traefik or a cloud load balancer with a fixed address work the same way: TLS at the edge, the original `Host`, and every proxy hop in `TRUSTED_PROXY_IPS`. `TRUSTED_PROXY_IPS` takes single addresses only, so a CDN whose edges use many addresses can't be listed. Behind one, Kebivo sees the CDN edge as the client, and clients that reach Kebivo through the same edge share its login and rate limits. Check **Your address as Kebivo sees it** in **Settings**.
 
 ### No certificate? Use a tunnel
 
@@ -270,6 +270,8 @@ Only one Kebivo can use a data volume at a time. The container holds a lock on `
 4. Check the version in **Settings** or with `docker compose exec app python -m kebivo.cli version`.
 
 The data volume survives the rebuild. To go back, restore the backup you took and check out the matching source; migration downgrades can drop data and are not an upgrade path. Release maintainers verify each version with an image-to-image upgrade check on a populated volume (see [releasing](releasing.md)).
+
+**Trusted proxies from 0.6.0:** Kebivo uses the rightmost `X-Forwarded-For` address that isn't in `TRUSTED_PROXY_IPS`. With two proxy hops, such as a CDN in front of Nginx, and only Nginx listed, clients that come through the same CDN edge now share its address for login and rate limits, and no warning appears. After upgrading behind a proxy, open **Settings** and check that **Your address as Kebivo sees it** is your own.
 
 **Webhook payload 1.1 from 0.6.0 (breaking for strict receivers):** Webhook deliveries now send `schema_version` `"1.1"` with an optional top-level boolean `reopened` and two new optional `feedback` fields, `conversation_id` and `source_event_id`. A receiver that validates against the 0.5.x schema, which accepts only `"1.0"` and no extra fields, rejects every delivery, and those deliveries retry and then fail. Before you upgrade, make the receiver accept `"1.1"`, `reopened` and the two `feedback` fields, or validate with the new [payload schema](webhook-payload.schema.json), which accepts both versions. Your receiver also starts getting each report's `conversation_id` and `source_event_id` exactly as your app sent them, including on deliveries still pending from 0.5.x, so check what you put in them (a phone number or email address, for example) before you upgrade; there is no setting to leave them out.
 
