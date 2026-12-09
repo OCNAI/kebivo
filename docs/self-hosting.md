@@ -50,9 +50,10 @@ Optional, only if you configure them:
   Kebivo ──▶ LLM provider               question text, for semantic grouping
   Kebivo ──▶ webhook, Slack or email    routed reports, to the destinations you add
   you    ──▶ backup file                the whole database, wherever you copy it
+  reader ◀── gaps:read token            open-gap questions, through REST or MCP
 ```
 
-The default install sends nothing off the host. Inside it, only the signed-in administrator sees feedback, in the admin UI and the JSON Lines [export](export.md). See [LLM providers](llm-providers.md), [destinations](destinations.md) and [backups](#backup-and-restore).
+The default install sends nothing off the host. Inside it, only administrators and `gaps:read` tokens see feedback: administrators in the admin UI and the JSON Lines [export](export.md), tokens only open-gap questions through [`GET /api/v1/groups`](rest-api.md#read-open-gaps) or the MCP `list_open_gaps` tool. See [LLM providers](llm-providers.md), [destinations](destinations.md) and [backups](#backup-and-restore).
 
 ## Configuration
 
@@ -118,8 +119,8 @@ Values are whole days from 1 to 36500; `0` turns off automatic deletion for that
 | `ENCRYPTION_KEY_PREVIOUS` | Empty | The old key, only while [rotating](#rotate-credentials) `ENCRYPTION_KEY`. |
 | `LLM_API_KEY_*` | None | Optional provider keys referenced by name from an LLM provider (`api_key_env`). Compose does not pass them by default: add them under `environment:` in a `compose.override.yaml`. See [LLM providers](llm-providers.md). |
 | `APP_ENV` | `production` in the image | `development`, `test` or `production`. Production enforces the key and origin rules. |
-| `DATABASE_URL` | `sqlite:////data/app.sqlite3` | Must be a SQLite URL. Compose fixes it to the volume. |
-| `DATABASE_PATH` | From `DATABASE_URL` | Optional override of the SQLite file path. |
+| `DATABASE_URL` | `sqlite:////data/app.sqlite3` | Must be a SQLite file URL; SQLite URI mode (`uri=true`) is unsupported. Compose fixes it to the volume. |
+| `DATABASE_PATH` | From `DATABASE_URL` | Optional. If you set it, it must name the same file as `DATABASE_URL`, or startup stops. Prefer setting only `DATABASE_URL`. |
 | `DISPLAY_NAME` | `Kebivo` | Backend display name (the OpenAPI title). The UI name comes from `config/project.json` at build time. |
 
 Compose passes only the variables listed in `compose.yaml`. Restart the container after changing `.env`: `docker compose up -d`.
@@ -188,7 +189,7 @@ To move a one-command install to managed keys, copy its existing key file before
 docker stop kebivo
 docker rm kebivo
 docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data \
-  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.5.0
+  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.5.1
 ```
 
 After verifying the restart and a database-only backup, keep `kebivo.env` in your managed secret storage. To make a whole-volume copy independent of the keys, remove `/data/kebivo-secrets.env` from the volume only after confirming the env file supplies **both** keys on restart. If an environment key is omitted, the remaining file key is still used. If the environment sets a key to a different value from the one in `/data/kebivo-secrets.env`, the container refuses to start and names the variable. To change a key on purpose, delete that line from the file first.
@@ -227,7 +228,11 @@ Restore the matching `.env` before `docker compose up -d app`. For a one-command
 
 ## Upgrades
 
-Migrations are versioned and run automatically before the server starts. A failed migration stops startup and leaves the previous data untouched.
+Migrations are versioned and run automatically before the server starts. All pending migrations run in one transaction: if one fails, startup stops and the database stays at its previous version, so the previous image still starts on it.
+
+Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest one, logs its path in one line, and does not migrate if the copy fails. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2).
+
+Only one Kebivo can use a data volume at a time. The container holds a lock on `/data/.kebivo.lock` while it runs; a second container on the same volume exits with `Another Kebivo is already using /data; stop it first`, and the first keeps serving. Stop the old container before starting the new one.
 
 1. Read [`CHANGELOG.md`](../CHANGELOG.md) for configuration changes.
 2. Take a backup (above) and keep `.env` or the one-command volume's key file separately.
@@ -280,10 +285,12 @@ Report security problems as described in [`SECURITY.md`](../SECURITY.md), not in
 
 ### Startup stopped
 
-The container exits and the log ends with a `SettingsError` line that names the problem. For example:
+The container exits and the log ends with a line that names the problem. For example:
 
 - `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`, or `SettingsError: DATABASE_URL must use SQLite for this application phase` when the keys are already set: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
 - `SettingsError: Cannot write secrets file as uid 10001; set SECRET_KEY and ENCRYPTION_KEY`: the one-command image could not create `/data/kebivo-secrets.env` because the mounted directory is not writable by the container user. Make it writable (for a bind mount, `sudo chown 10001:10001 <host directory>`), or pass both keys with `--env-file`.
+- `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
+- `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
 
 ## Intake capacity check
 
