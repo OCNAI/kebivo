@@ -5,7 +5,7 @@ description: Send an unanswered chatbot question to Kebivo from your application
 
 # Report from your own app
 
-Your app knows when it cannot answer. In this example, `answer is None` is the no-answer condition, after your own retrieval and fallback logic have run. An empty retrieval result is one possible reason to reach that condition; a low-confidence answer or a failed lookup may be another. Pass the user's original question to Kebivo, not a rewritten search query.
+Your app knows when it cannot answer. In this example, `answer is None` is the no-answer condition, after your own retrieval and fallback logic have run. An empty retrieval result is one possible reason to reach that condition; a low-confidence answer or a failed lookup may be another. Pass the user's original question to Kebivo, not a rewritten search query. For how to decide which turns count as a miss and what to do with the reports, see [What to do when your chatbot can't answer](https://kebivo.com/articles/chatbot-unanswered-questions/).
 
 Create a project token with `feedback:gap` in **Projects** ([quickstart](quickstart.md)), then set `KEBIVO_TOKEN` in your server environment. Do not put it in browser code. Save this as `report_gap.py`:
 
