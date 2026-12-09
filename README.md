@@ -42,6 +42,7 @@ When your chatbot cannot answer, you may never see the question. The same questi
 ## When to use Kebivo
 
 - Your assistant, chatbot or RAG app can identify an unanswered question and report it over REST or MCP.
+- Your bot rarely says "I don't know", so your app can also report a turn where search found no sources, or an answer your user rated thumbs-down. See [Report a thumbs-down](docs/report-from-your-app.md#report-a-thumbs-down).
 - You want to know whether a docs fix worked: a resolved question that comes back reopens, with a count of the new occurrences.
 - The same questions recur, and you need a grouped count and an inbox to prioritize them.
 - Different teams own different topics, so you need to route reports by project or tags to Slack, email or signed webhooks.
@@ -57,6 +58,7 @@ When your chatbot cannot answer, you may never see the question. The same questi
 - Questions that match exactly, ignoring case, extra whitespace, quote and dash styles, and trailing `?`, `!` or `.`, are grouped automatically. Per project, you can opt in to an LLM judge that groups paraphrases (OpenAI-compatible, Azure OpenAI or local providers such as Ollama and LM Studio) or to embeddings that group near-identical rewordings (Ollama or an OpenAI-compatible `/embeddings` endpoint). Both are off by default.
 - Triage reports in the inbox with search, filters, statuses, notes, tags, merge, split and deletion. Each group has a full history.
 - After you resolve a group, the inbox shows whether it stayed quiet or came back (**Reopened**, with the occurrences since). An optional note records what you changed, and the dashboard counts groups resolved and reopened in the last 7 days.
+- Each project shows when its last real report arrived (test events don't count). A resolved group says whether the project kept reporting since, so you can tell a fix that held from a bot that stopped reporting. Tokens show a warning in their last 7 days.
 - Any webhook, Slack or email destination can send a weekly digest instead of separate messages: the top five open groups and how many were resolved and reopened. A week with nothing to report sends nothing.
 - A separate read-only `gaps:read` token can list open gaps over REST (`GET /api/v1/groups`) or the MCP tool `list_open_gaps`. It returns only the question, count, dates, tags and status.
 - Run one container with one SQLite file. Startup migrations, online backup and checked restore, retention (on by default), JSON Lines export, and health checks are included.

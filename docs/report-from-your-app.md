@@ -47,6 +47,10 @@ Only identical wording is grouped by default, ignoring case, spacing and trailin
 
 The function raises on HTTP or network errors. In your chatbot, catch and log those errors so reporting does not interrupt the answer. Retry temporary failures with the same `turn_id` (see [REST retries](rest-api.md#retries-and-rate-limits)). A model's MCP tool call is not guaranteed; this app-controlled fallback attempts to report every case that meets the stated no-answer condition.
 
+## Check which turns your app reports
+
+A `202` only shows that Kebivo received the report. To check that your app reports the right turns before you go live, send two turns through your chatbot, each with a question you haven't sent before: one your docs don't cover, and one they do. In **Inbox**, the unanswered question should appear with one report, and the answered one should not appear at all. If both appear, or neither does, check your no-answer condition.
+
 ## Report a thumbs-down
 
 An LLM chatbot rarely returns no answer: it writes one even when retrieval found nothing. Two app-side triggers catch those misses:
