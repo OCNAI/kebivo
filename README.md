@@ -9,7 +9,7 @@
 
 For developers who built their own support or docs chatbot. Your app reports each question the bot couldn't answer, over REST or MCP. Kebivo groups the repeats and routes them to you or your team, so you can fix your docs. It runs in one container on your own server, with no signup.
 
-![Demo: a customer asks your shop's AI support chatbot, "Do you ship to Canada?" The bot cannot answer. Your app reports the question to Kebivo over MCP; a configured webhook route delivers it. A second report joins one inbox group with 2 occurrences. Product frames use sample data from a real Kebivo container.](docs/assets/demo.gif)
+![Demo: a customer asks your shop's support chatbot, "Do you ship to Canada?" The bot can't answer. Your app reports the question to Kebivo's REST API with POST /api/v1/feedback and gets 202 accepted; MCP works too. Seven repeats join one inbox entry, a tag rule routes it to your store team's signed webhook, and you update the shipping page and mark the question resolved. The inbox frame is a real Kebivo inbox with sample data.](docs/assets/demo.gif)
 
 [![CI](https://github.com/OCNAI/kebivo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OCNAI/kebivo/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -129,6 +129,8 @@ Kebivo works alongside Langfuse and Phoenix, which help engineers inspect runs. 
 ## Build from source
 
 Use this path if you want to change the code. Compose requires keys in `.env` and still supports the CLI bootstrap.
+
+If the container from [Quickstart](#quickstart) is still running, stop it first, because both use port 8000: `docker stop kebivo`. Its data stays in the `kebivo-data` volume.
 
 ```sh
 git clone https://github.com/OCNAI/kebivo.git

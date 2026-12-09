@@ -24,10 +24,10 @@ Use these pages for setup, integration and operations. Tutorials and framework g
 
 ## Review and route feedback
 
-- [Feedback management](feedback-management.md): the inbox, statuses, notes, merge and split.
+- [Feedback management](feedback-management.md): the inbox, statuses, resolve notes and reopened questions, merge and split.
 - [Deduplication](deduplication.md): exact grouping by default, with an optional LLM judge or embeddings.
 - [Routing](routing.md): ordered tag rules, fallback and the routing simulator.
-- [Destinations](destinations.md): Slack, email and signed webhooks, and delivery history.
+- [Destinations](destinations.md): Slack, email and signed webhooks, a weekly digest, and delivery history.
 - [LLM providers](llm-providers.md): configure the optional semantic grouping provider and its data flow.
 
 ## Data and releases
