@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DashboardSummary } from './DashboardSummary';
 import { GroupDetail } from './GroupDetail';
-import { FollowUp } from './Inbox';
+import { FollowUp, relativeDate } from './Inbox';
 import { App } from './main';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -19,6 +19,14 @@ describe('telling a fix that held from reporting that broke', () => {
   beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
   afterEach(() => { act(() => root.unmount()); container.remove(); history.replaceState({}, '', '/'); vi.restoreAllMocks(); });
   const resolved = { status: 'resolved', resolved_at: daysFromNow(-3), project: { id: 'p1' } };
+
+  it('does not describe a future timestamp as upcoming', () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-12-10T12:00:00Z');
+    vi.setSystemTime(now);
+    expect(relativeDate(new Date(now.getTime() + 3000).toISOString())).not.toContain('in');
+    vi.useRealTimers();
+  });
 
   it('says when the project has sent nothing since the resolve', () => {
     act(() => root.render(<FollowUp group={{ ...resolved, reports_since_resolved: 0 }} />));
