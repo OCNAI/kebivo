@@ -15,7 +15,9 @@ from kebivo.startup import (
     StartupError,
     acquire_instance_lock,
     current_revision,
+    main,
     prepare_database,
+    remove_interrupted_backups,
     restrict_database_files,
 )
 
@@ -88,6 +90,19 @@ def test_failed_migration_rolls_back_the_whole_run(
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_foreign_key_check_reports_an_existing_orphan_as_found(
+    migrations: tuple[Path, Config],
+) -> None:
+    database, config = migrations
+    command.upgrade(config, "0017_sample_data")
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE orphan_child (parent_id INTEGER REFERENCES projects(id))")
+        db.execute("INSERT INTO orphan_child VALUES (999999)")
+    with pytest.raises(RuntimeError, match=r"^Migration found a orphan_child row"):
+        command.upgrade(config, BEFORE_HEAD)
+    assert current_revision(database) == "0017_sample_data"
+
+
 def test_upgrade_keeps_only_the_latest_checked_backup(
     migrations: tuple[Path, Config],
 ) -> None:
@@ -95,18 +110,26 @@ def test_upgrade_keeps_only_the_latest_checked_backup(
     command.upgrade(config, BEFORE_HEAD)
     stale = database.with_name("pre-upgrade-0017_sample_data.sqlite3")
     stale.write_bytes(b"old backup")
+    personal = database.with_name("pre-upgrade-my-notes.sqlite3")
+    personal.write_bytes(b"personal backup")
+    # The app runs in WAL mode, so the backup copy gets -wal and -shm files.
+    with sqlite3.connect(database) as db:
+        db.execute("PRAGMA journal_mode=WAL")
 
     backup = prepare_database(database, config)
 
     assert backup == database.with_name(f"pre-upgrade-{BEFORE_HEAD}.sqlite3")
-    assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == [backup]
+    assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == sorted([backup, personal])
+    # The backup's temporary copy and its SQLite sidecar files are gone.
+    assert list(database.parent.glob(".*")) == []
+    assert personal.read_bytes() == b"personal backup"
     with sqlite3.connect(backup) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert current_revision(backup) == BEFORE_HEAD
     assert current_revision(database) == HEAD
     # Already at head: no new backup, the existing one stays.
     assert prepare_database(database, config) is None
-    assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == [backup]
+    assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == sorted([backup, personal])
 
 
 def test_fresh_database_is_not_backed_up(migrations: tuple[Path, Config]) -> None:
@@ -121,6 +144,8 @@ def test_newer_database_keeps_the_existing_backup(migrations: tuple[Path, Config
     command.upgrade(config, HEAD)
     with sqlite3.connect(database) as db:
         db.execute("UPDATE alembic_version SET version_num = '0099_from_a_newer_release'")
+    for name in (".pre-upgrade-interrupted.tmp", ".app-sqlite-interrupted.tmp"):
+        (database.parent / name).write_bytes(b"old temporary backup")
     kept = database.with_name(f"pre-upgrade-{BEFORE_HEAD}.sqlite3")
     kept.write_bytes(b"backup taken before the newer release")
 
@@ -128,6 +153,57 @@ def test_newer_database_keeps_the_existing_backup(migrations: tuple[Path, Config
         prepare_database(database, config)
 
     assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == [kept]
+
+
+def test_newer_database_stops_startup_without_traceback(
+    migrations: tuple[Path, Config],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database, config = migrations
+    command.upgrade(config, HEAD)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE alembic_version SET version_num = '0099_from_a_newer_release'")
+    for name in (".pre-upgrade-interrupted.tmp", ".app-sqlite-interrupted.tmp"):
+        (database.parent / name).write_bytes(b"old temporary backup")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as caught:
+        main(["true"])
+    assert str(caught.value) == ("Can't locate revision identified by '0099_from_a_newer_release'")
+    assert "Traceback" not in capsys.readouterr().err
+    assert not list(database.parent.glob(".*-interrupted.tmp"))
+
+
+def test_lock_permission_error_stops_startup_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'app.sqlite3'}")
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+
+    def deny_lock(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(13, "Permission denied", str(tmp_path / ".kebivo.lock"))
+
+    monkeypatch.setattr("kebivo.startup.os.open", deny_lock)
+    with pytest.raises(SystemExit) as caught:
+        main(["true"])
+    assert "Permission denied" in str(caught.value)
+    assert ".kebivo.lock" in str(caught.value)
+
+
+def test_interrupted_backup_files_are_removed_at_start(tmp_path: Path) -> None:
+    for name in (
+        ".pre-upgrade-old.tmp",
+        ".app-sqlite-old.tmp",
+        ".app-sqlite-old.tmp-wal",
+        ".app-sqlite-old.tmp-shm",
+    ):
+        (tmp_path / name).write_bytes(b"large interrupted backup")
+    kept = tmp_path / "pre-upgrade-my-notes.sqlite3"
+    kept.write_bytes(b"mine")
+    remove_interrupted_backups(tmp_path)
+    assert sorted(path.name for path in tmp_path.iterdir()) == [kept.name]
 
 
 def test_failed_backup_stops_before_migrating(
@@ -262,15 +338,38 @@ def test_url_only_query_parameter_backs_up_the_served_database(
         }
 
 
-def test_sqlite_uri_mode_stops_before_backup_or_migration(
+def test_url_only_database_with_hash_in_path_upgrades(
     migrations: tuple[Path, Config], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, config = migrations
+    database = migrations[0].with_name("my#kebivo.sqlite3")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    command.upgrade(config, BEFORE_HEAD)
+    environment = {**os.environ, "APP_ENV": "test"}
+    environment.pop("DATABASE_PATH", None)
+    subprocess.run(
+        [sys.executable, "-m", "kebivo.startup", sys.executable, "-c", "pass"],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert current_revision(database) == HEAD
+    backup = database.with_name(f"pre-upgrade-{BEFORE_HEAD}.sqlite3")
+    assert current_revision(backup) == BEFORE_HEAD
+
+
+@pytest.mark.parametrize("uri_key", ["uri", "URI"])
+def test_sqlite_uri_mode_stops_before_backup_or_migration(
+    migrations: tuple[Path, Config], monkeypatch: pytest.MonkeyPatch, uri_key: str
 ) -> None:
     database, config = migrations
     command.upgrade(config, BEFORE_HEAD)
     before = _schema(database)
     environment = {
         **os.environ,
-        "DATABASE_URL": f"sqlite:///file:{database}?mode=rw&uri=true",
+        "DATABASE_URL": f"sqlite:///file:{database}?mode=rw&{uri_key}=true",
         "APP_ENV": "test",
     }
     environment.pop("DATABASE_PATH", None)

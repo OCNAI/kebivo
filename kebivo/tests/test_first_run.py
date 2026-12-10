@@ -221,7 +221,10 @@ def test_existing_database_never_gets_new_keys(tmp_path: Path) -> None:
     assert not path.exists()
 
 
-def test_sqlite_uri_mode_never_generates_keys_for_existing_database(tmp_path: Path) -> None:
+@pytest.mark.parametrize("uri_key", ["uri", "URI"])
+def test_sqlite_uri_mode_never_generates_keys_for_existing_database(
+    tmp_path: Path, uri_key: str
+) -> None:
     path = tmp_path / "secrets.env"
     database = tmp_path / "db.sqlite3"
     with sqlite3.connect(database) as db:
@@ -229,7 +232,7 @@ def test_sqlite_uri_mode_never_generates_keys_for_existing_database(tmp_path: Pa
         db.execute("INSERT INTO alembic_version VALUES ('0018')")
     env = {
         "KEBIVO_SECRETS_FILE": str(path),
-        "DATABASE_URL": f"sqlite:///file:{database}?mode=rw&uri=true",
+        "DATABASE_URL": f"sqlite:///file:{database}?mode=rw&{uri_key}=true",
         "APP_ENV": "production",
     }
     with pytest.raises(SettingsError, match="SQLite URI mode is not supported"):
@@ -237,6 +240,17 @@ def test_sqlite_uri_mode_never_generates_keys_for_existing_database(tmp_path: Pa
     assert not path.exists()
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("0018",)
+
+
+def test_database_path_rejects_query_delimiter_before_creating_keys(tmp_path: Path) -> None:
+    database = tmp_path / "app?data.sqlite3"
+    secrets = tmp_path / "secrets.env"
+    env = {"DATABASE_PATH": str(database), "KEBIVO_SECRETS_FILE": str(secrets)}
+    with pytest.raises(SettingsError, match=r"DATABASE_PATH must not contain \?"):
+        generate(env)
+    with pytest.raises(SettingsError, match=r"DATABASE_PATH must not contain \?"):
+        Settings.from_env(env)
+    assert not secrets.exists()
 
 
 def test_blank_environment_keys_use_generated_file(tmp_path: Path) -> None:
