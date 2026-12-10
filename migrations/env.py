@@ -76,7 +76,7 @@ def run_migrations_online() -> None:
                 broken = connection.exec_driver_sql("PRAGMA foreign_key_check").first()
                 if broken:
                     raise RuntimeError(
-                        f"Migration left a {broken[0]} row (rowid {broken[1]}) that points "
+                        f"Migration found a {broken[0]} row (rowid {broken[1]}) that points "
                         f"to a missing {broken[2]} row; nothing was changed"
                     )
 

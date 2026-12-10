@@ -252,7 +252,7 @@ Restore the matching `.env` before `docker compose up -d app`. For a one-command
 
 Migrations are versioned and run automatically before the server starts. All pending migrations run in one transaction: if one fails, startup stops and the database stays at its previous version, so the previous image still starts on it.
 
-Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest one, logs its path in one line, and does not migrate if the copy fails. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2).
+Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest automatic copy, logs its path in one line, and does not migrate if the copy fails. Allow about twice the database size in free space while it backs up; a start removes temporary backup files left by an interrupted backup. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2).
 
 Only one Kebivo can use a data volume at a time. The container holds a lock on `/data/.kebivo.lock` while it runs; a second container on the same volume exits with `Another Kebivo is already using /data; stop it first`, and the first keeps serving. Stop the old container before starting the new one.
 
@@ -318,6 +318,8 @@ The container exits and the log ends with a line that names the problem. For exa
 - `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
 - `Cannot write to /data as uid 10001. Fix: …`: see [Data directory not writable](#data-directory-not-writable).
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
+- `Can't locate revision identified by '…'`: the database was migrated by a newer Kebivo release. Start that release or restore a compatible backup.
+- `Permission denied: '/data/.kebivo.lock'`: Kebivo cannot open the instance lock on the data volume. Give uid 10001 write access to `/data` and start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
 
 ### Data directory not writable

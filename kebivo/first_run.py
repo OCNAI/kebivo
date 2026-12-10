@@ -40,8 +40,10 @@ def database_path(values: Mapping[str, str]) -> Path:
         raise SettingsError(
             "DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3"
         )
-    if "uri" in url.query:
+    if any(key.lower() == "uri" for key in url.query):
         raise SettingsError("DATABASE_URL SQLite URI mode is not supported")
+    if "DATABASE_PATH" in values and any(char in values["DATABASE_PATH"] for char in "?#"):
+        raise SettingsError("DATABASE_PATH must not contain ? or #")
     if "DATABASE_URL" in values and "DATABASE_PATH" in values:
         if not _same_database(url.database, values["DATABASE_PATH"]):
             raise SettingsError(
