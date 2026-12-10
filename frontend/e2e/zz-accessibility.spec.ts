@@ -94,11 +94,11 @@ test('setup, inbox, and group detail have no serious or critical axe violations'
   await check(page, 'inbox filtered empty');
 
   await page.goto(`/inbox/groups/${data.hrGroupId}`);
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await check(page, 'group detail');
-  // Phone order: Status, then Occurrences, then notes and tags. Desktop keeps Triage beside Occurrences.
+  // Phone order: Status, then Reports, then notes and tags. Desktop keeps Triage beside Reports.
   const top = async (name: string) => (await page.getByRole('heading', { name, exact: true }).boundingBox())!;
-  expect((await top('Occurrences')).x, 'desktop occurrences left of triage').toBeLessThan((await top('Triage')).x);
+  expect((await top('Reports')).x, 'desktop reports left of triage').toBeLessThan((await top('Triage')).x);
   await page.setViewportSize({ width: 1366, height: 900 });
   await expect(page.getByText('user_reference', { exact: false })).toHaveCount(0);
   const occurrencesList = page.locator('[aria-labelledby="occurrences-title"] article');
@@ -110,9 +110,9 @@ test('setup, inbox, and group detail have no serious or critical axe violations'
   await page.getByRole('button', { name: 'Copy conversation id conv_hr_vacation_42' }).click();
   await expect(page.getByRole('status')).toContainText('Conversation ID copied.');
   await page.setViewportSize({ width: 390, height: 844 });
-  const [triage, occurrences, notes] = [await top('Triage'), await top('Occurrences'), await top('Administrator notes')];
-  expect(triage.y, 'phone: status before occurrences').toBeLessThan(occurrences.y);
-  expect(occurrences.y, 'phone: occurrences before notes').toBeLessThan(notes.y);
+  const [triage, occurrences, notes] = [await top('Triage'), await top('Reports'), await top('Administrator notes')];
+  expect(triage.y, 'phone: status before reports').toBeLessThan(occurrences.y);
+  expect(occurrences.y, 'phone: reports before notes').toBeLessThan(notes.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth), 'group page has no sideways scroll at 390px').toBeLessThanOrEqual(390);
   await check(page, 'group detail at 390px');
   process.stdout.write(`AXE_RESULTS ${JSON.stringify(axeResults)}\n`);
@@ -135,7 +135,7 @@ test('long answers come first, are clamped and open with the keyboard', async ({
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
     await page.goto(`/inbox/groups/${group.id}`);
-    await expect(page.getByText('13 reports added')).toBeVisible();
+    await expect(page.getByText('13 reports were added')).toBeVisible();
     const text = page.locator('.clamped-text').first();
     const closed = (await text.boundingBox())!.height;
     expect(closed).toBeLessThan(220);

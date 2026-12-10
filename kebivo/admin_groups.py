@@ -208,6 +208,11 @@ def _reopened() -> ColumnElement[bool]:
     )
 
 
+def _excerpt(text: str, limit: int = 280) -> str:
+    """Cut long text to ``limit`` characters, marking the cut with an ellipsis."""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
     """The newest report that reopened the group, wherever it falls in the occurrence pages."""
     # CROSS JOIN keeps indexed target history outermost, with one member lookup per event.
@@ -230,6 +235,9 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
     return {
         "event_id": event.id,
         "question_excerpt": event.question[:280],
+        "previous_answer_excerpt": _excerpt(event.previous_answer)
+        if event.previous_answer
+        else None,
         "received_at": _iso_utc(event.created_at),
     }
 

@@ -39,6 +39,30 @@ type Delivery = {
 type HistoryItem = { id: string; action: string; created_at: string; actor_type?: string; from_status?: string | null; to_status?: string | null; details?: Record<string, unknown> };
 type DeliveryPage = { items: Delivery[]; next_cursor: string | null };
 const statusLabels: Record<string, string> = { open: "Open", in_progress: "In progress", resolved: "Resolved", dismissed: "Dismissed" };
+export function historyActionSentence(item: HistoryItem): string {
+  const count = (value: unknown) => typeof value === "number" ? value : 0;
+  const plural = (value: number, singular: string, pluralForm = `${singular}s`) => `${value} ${value === 1 ? singular : pluralForm}`;
+  if (item.action === "status_changed") {
+    if (item.actor_type === "system" && item.from_status === "resolved" && item.to_status === "open") return "Reopened by a new report";
+    if (item.to_status === "resolved") return "Marked resolved";
+    if (item.from_status && item.to_status) return `Moved from ${statusLabels[item.from_status] ?? item.from_status} to ${statusLabels[item.to_status] ?? item.to_status}`;
+    return item.action;
+  }
+  if (item.action === "created") return "Group created";
+  if (item.action === "note_added") return "Note added";
+  if (item.action === "merged") {
+    const groups = Array.isArray(item.details?.source_group_ids) ? item.details.source_group_ids.length : 0;
+    return `Merged ${plural(groups, "group")} (${plural(count(item.details?.moved_events), "report")})`;
+  }
+  if (item.action === "split_out") return `Moved ${plural(count(item.details?.moved_events), "report")} to another group`;
+  if (item.action === "split_in") return `Received ${plural(count(item.details?.moved_events), "report")} from another group`;
+  if (item.action === "occurrence_added") return "Report added";
+  if (item.action === "tags_changed") return "Tags changed";
+  if (item.action === "representative_changed") return "Representative changed";
+  if (item.action === "note_deleted") return "Note deleted";
+  if (item.action === "event_deleted") return "Report deleted";
+  return item.action;
+}
 const traceIds = [["conversation_id", "Conversation ID"], ["source_event_id", "Source event ID"]] as const;
 const statuses = ["open", "in_progress", "resolved", "dismissed"];
 const matchLabels: Record<string, string> = { initial: "Initial", exact: "Exact match", semantic: "Semantic match", manual_merge: "Merged", manual_split: "Split" };
@@ -282,11 +306,11 @@ export function GroupDetail({
   }, []);
   const occurrence = (ev: Event, copies?: React.ReactNode) => (
     <article className="panel" id={`event-${ev.id}`} key={ev.id}>
-      <h3>Occurrence <code>{ev.id}</code></h3>
+      <h3>Report <code>{ev.id}</code></h3>
       {ev.match && <p className="occurrence-match"><span className="badge">{matchLabels[ev.match.method] ?? "Match"}</span>{ev.match.triggered_reopen && <span className="badge active">Reopened this group</span>}</p>}
       {ev.semantic && <dl className="occurrence-summary"><div><dt>Semantic outcome</dt><dd>{ev.semantic.outcome}{ev.semantic.error_category ? ` · ${ev.semantic.error_category}` : ''}</dd></div>{ev.semantic.confidence != null && <div><dt>Confidence</dt><dd>{Math.round(ev.semantic.confidence * 100)}%</dd></div>}{ev.semantic.reason && <div><dt>Model explanation (unverified)</dt><dd>{ev.semantic.reason}</dd></div>}</dl>}
-      {group.representative.event_id === ev.id ? <span className="badge active" title="This occurrence supplies the text used as the group title">Representative · group title</span> : <button className="quiet-button" onClick={() => void mutate(`admin/groups/${groupId}`, "PATCH", { representative_event_id: ev.id })}>Make representative</button>}
-      <label><input type="checkbox" aria-label={`Select occurrence ${ev.id} for split`} checked={selectedEvents.includes(ev.id)} onChange={e => { const checked = e.target.checked; if (checked) setMoreActions(true); setSelectedEvents(current => checked ? [...current, ev.id] : current.filter(id => id !== ev.id)); }} /> Select for split</label>
+      {group.representative.event_id === ev.id ? <span className="badge active" title="This report supplies the text used as the group title">Representative · group title</span> : <button className="quiet-button" onClick={() => void mutate(`admin/groups/${groupId}`, "PATCH", { representative_event_id: ev.id })}>Make representative</button>}
+      <label><input type="checkbox" aria-label={`Select report ${ev.id} for split`} checked={selectedEvents.includes(ev.id)} onChange={e => { const checked = e.target.checked; if (checked) setMoreActions(true); setSelectedEvents(current => checked ? [...current, ev.id] : current.filter(id => id !== ev.id)); }} /> Select for split</label>
       <dl className="occurrence-summary">
         {Boolean(ev.agent_reported.question) && <div className="full-width"><dt>Question</dt><dd>{String(ev.agent_reported.question)}</dd></div>}
         {Boolean(ev.agent_reported.previous_answer) && <div className="full-width"><dt>Previous answer</dt><dd><ClampedText text={String(ev.agent_reported.previous_answer)} label="Show full answer" /></dd></div>}
@@ -299,7 +323,7 @@ export function GroupDetail({
         {ev.event_type === "knowledge_correction" && Boolean(ev.agent_reported.correction ?? ev.submitted_correction) && <div><dt>Submitted correction (unverified)</dt><dd>{stringify(ev.agent_reported.correction ?? ev.submitted_correction)}</dd></div>}
       </dl>
       <details><summary>Technical details</summary><h4>System</h4>{safe(ev.system)}{Boolean(ev.agent_reported.metadata) && Object.keys(ev.agent_reported.metadata as object).length > 0 && <><h4>Metadata</h4>{safe(ev.agent_reported.metadata)}</>}</details>
-      <details className="occurrence-more"><summary>More actions</summary><button className="danger-button" aria-label={`Delete occurrence ${ev.id}`} onClick={e => openDialog("delete", e.currentTarget, ev.id)}>Delete occurrence</button></details>
+      <details className="occurrence-more"><summary>More actions</summary><button className="danger-button" aria-label={`Delete report ${ev.id}`} onClick={e => openDialog("delete", e.currentTarget, ev.id)}>Delete report</button></details>
       {copies}
     </article>
   );
@@ -319,7 +343,7 @@ export function GroupDetail({
             </h1>
             <button className="text-button" aria-expanded={questionExpanded} onClick={() => setQuestionExpanded(value => !value)}>{questionExpanded ? "Show less" : "Show full question"}</button>
             <div className="group-chips"><span className="scope-chip">{group.project.name} {group.project.is_sample && <SampleBadge />}</span><span className="scope-chip">{group.event_type.replaceAll("_", " ")}</span><span className={`status status-${group.status}`}>{statusLabels[group.status] ?? group.status}</span></div><FollowUp group={group} />
-            <p className="subtle">{group.occurrence_count} {group.occurrence_count === 1 ? "occurrence" : "occurrences"}</p>
+            <p className="subtle">{group.occurrence_count} {group.occurrence_count === 1 ? "report" : "reports"}</p>
           </div>
         </div>
         {error && (
@@ -362,8 +386,8 @@ export function GroupDetail({
         </section>
         </aside><div className="group-detail-main">
         <section aria-labelledby="occurrences-title">
-          <h2 id="occurrences-title">Occurrences</h2>
-          <p className="subtle">The representative occurrence supplies the text used as this group’s title.</p>
+          <h2 id="occurrences-title">Reports</h2>
+          <p className="subtle">The representative report supplies the text used as this group’s title.</p>
           {clusters.map((copies) => {
             const key = sameText(copies[0]);
             const first = copies.find((ev) => ev.id === group.representative.event_id) ?? copies[0];
@@ -379,26 +403,26 @@ export function GroupDetail({
                     {latest && <>, last <time dateTime={latest} title={exactDate(latest)}>{relativeDate(latest)}</time></>}
                     {selectedInCluster > 0 && <span>{selectedInCluster} selected for split</span>}
                     <button type="button" className="text-button" aria-describedby={copies.length >= group.occurrence_count ? `select-all-hint-${first.id}` : "split-hint"} disabled={copies.length >= group.occurrence_count} onClick={() => { setMoreActions(true); setSelectedEvents(current => [...new Set([...current, ...copies.map(ev => ev.id)])]); }}>Select all {copies.length} for split</button>
-                    {copies.length >= group.occurrence_count && <span className="subtle" id={`select-all-hint-${first.id}`}>Keep at least one occurrence in this group.</span>}
+                    {copies.length >= group.occurrence_count && <span className="subtle" id={`select-all-hint-${first.id}`}>Keep at least one report in this group.</span>}
                     <button type="button" className="text-button" aria-expanded={open} onClick={() => setShownCopies((current) => ({ ...current, [key]: !open }))}>
                       {open ? "Hide identical reports" : `Show all ${copies.length} loaded`}
                     </button>
-                    {more && <span>More occurrences may follow.</span>}
+                    {more && <span>More reports may follow.</span>}
                   </p>
                 ))}
                 {open && rest.map((ev) => occurrence(ev))}
               </React.Fragment>
             );
           })}
-          {!events.length && <p>No occurrences found.</p>}
-          {/* Directly under the list, so it stays next to the occurrences on narrow screens too. */}
+          {!events.length && <p>No reports found.</p>}
+          {/* Directly under the list, so it stays next to the reports on narrow screens too. */}
           {more && <button className="quiet-button load-more-occurrences" onClick={async () => {
             try {
               const page = await apiRequest<{ items: Event[]; next_cursor: string | null }>(`admin/groups/${groupId}/events?cursor=${encodeURIComponent(more)}`);
               setEvents(current => [...current, ...page.items]);
               setMore(page.next_cursor);
-            } catch (e) { setError(e instanceof Error ? e.message : "Could not load occurrences."); }
-          }}>Load more occurrences</button>}
+            } catch (e) { setError(e instanceof Error ? e.message : "Could not load reports."); }
+          }}>Load more reports</button>}
         </section>
         </div><div className="group-detail-curation"><div className="panel">
           <section aria-labelledby="admin-notes-title">
@@ -476,9 +500,9 @@ export function GroupDetail({
             <summary>More actions</summary>
             <div className="action-row">
               <button className="quiet-button" onClick={e => openDialog("merge", e.currentTarget)}>Merge groups</button>
-              <button className="quiet-button" disabled={!selectedEvents.length || selectedEvents.length >= group.occurrence_count} aria-describedby="split-hint" onClick={e => { setSplitRepresentative(""); openDialog("split", e.currentTarget); }}>Split selected occurrences ({selectedEvents.length})</button>
+              <button className="quiet-button" disabled={!selectedEvents.length || selectedEvents.length >= group.occurrence_count} aria-describedby="split-hint" onClick={e => { setSplitRepresentative(""); openDialog("split", e.currentTarget); }}>Split selected reports ({selectedEvents.length})</button>
             </div>
-            <p className="inline-note" id="split-hint">{!selectedEvents.length ? "Select an occurrence to enable splitting." : selectedEvents.length >= group.occurrence_count ? "Keep at least one occurrence in this group." : "Selected occurrences will move to a new group."}</p>
+            <p className="inline-note" id="split-hint">{!selectedEvents.length ? "Select a report to enable splitting." : selectedEvents.length >= group.occurrence_count ? "Keep at least one report in this group." : "Selected reports will move to a new group."}</p>
             <section aria-labelledby="similar-title"><h3 id="similar-title">Similar groups</h3><button className="quiet-button" onClick={async () => { try { const r = await apiRequest<{items:{group_id:string;question_excerpt:string;score:number}[]}>(`admin/groups/${groupId}/similar`); setSimilar(r.items); } catch(err) { setError(err instanceof Error ? err.message : 'Could not load similar groups.'); } }}>Find similar groups</button>{similar && (similar.length ? <ul>{similar.map(item => <li key={item.group_id}>{item.question_excerpt} <button className="text-button" onClick={e => openDialog('merge', e.currentTarget, undefined, [item.group_id])}>Merge this group</button></li>)}</ul> : <p className="subtle">No similar groups found.</p>)}</section>
           </details>
         </div>
@@ -488,13 +512,11 @@ export function GroupDetail({
           {historyRuns.map((run, index) => run.length > 1 ? (
             <p key={run[0].id}>
               {/* Only the newest page is loaded, so the oldest run can be longer than what we see. */}
-              {run.length}{olderHistory && index === historyRuns.length - 1 ? " or more" : ""} reports added · {new Date(run[run.length - 1].created_at).toLocaleString()} – {new Date(run[0].created_at).toLocaleString()}
+              {run.length}{olderHistory && index === historyRuns.length - 1 ? " or more" : ""} reports were added, from {new Date(run[run.length - 1].created_at).toLocaleString()} to {new Date(run[0].created_at).toLocaleString()}.
             </p>
           ) : run.map((h) => (
             <p key={h.id}>
-              {h.action === "occurrence_added" ? "1 report added" : h.action}{h.from_status || h.to_status ? ` · ${h.from_status ?? "∅"} → ${h.to_status ?? "∅"}` : ""} · {h.actor_type ?? "unknown actor"} · {new Date(h.created_at).toLocaleString()}
-              {h.action === "merged" && <span> · {Array.isArray(h.details?.source_group_ids) ? h.details.source_group_ids.length : 0} source groups · {typeof h.details?.moved_events === "number" ? h.details.moved_events : 0} occurrences</span>}
-              {(h.action === "split_out" || h.action === "split_in") && <span> · {Array.isArray(h.details?.event_ids) ? h.details.event_ids.length : 0} occurrences</span>}
+              {historyActionSentence(h)} <time dateTime={h.created_at}>{new Date(h.created_at).toLocaleString()}</time>.
             </p>
           )))}
         </section>
@@ -504,7 +526,7 @@ export function GroupDetail({
           {deliveries.map((d) => (
             <article className="panel" key={d.id}>
               <p>
-                {d.status} · {d.attempt_count} attempts · event {d.event_id}
+                {d.status} · {d.attempt_count} attempts · report {d.event_id}
               </p>
               <button
                 className="quiet-button"
@@ -578,22 +600,22 @@ export function GroupDetail({
                 <h2 id="action-dialog-title">Merge groups into this group</h2>
                 <label htmlFor="merge-search">Search compatible groups</label>
                 <input id="merge-search" type="search" value={mergeQuery} onChange={e => setMergeQuery(e.target.value)} />
-                {mergeLoading ? <p role="status">Loading compatible groups…</p> : sources.length ? <fieldset><legend>Select source groups</legend>{sources.map(source => <label key={source.id}><input type="checkbox" checked={sourceIds.includes(source.id)} onChange={e => setSourceIds(ids => e.target.checked ? [...ids, source.id] : ids.filter(id => id !== source.id))} />{source.representative.question_excerpt ?? source.representative.question ?? source.id} ({source.occurrence_count})</label>)}</fieldset> : <p>No compatible groups found.</p>}
+                {mergeLoading ? <p role="status">Loading compatible groups…</p> : sources.length ? <fieldset><legend>Select source groups</legend>{sources.map(source => <label key={source.id}><input type="checkbox" checked={sourceIds.includes(source.id)} onChange={e => setSourceIds(ids => e.target.checked ? [...ids, source.id] : ids.filter(id => id !== source.id))} />{source.representative.question_excerpt ?? source.representative.question ?? source.id} ({source.occurrence_count} {source.occurrence_count === 1 ? "report" : "reports"})</label>)}</fieldset> : <p>No compatible groups found.</p>}
                 {group.status === "resolved" || group.status === "dismissed" ? <p className="inline-note">This target is {group.status}; it will keep that status after the merge.</p> : null}
-                <p>Selected groups and their occurrences, notes and history will be moved into this group.</p>
+                <p>Selected groups and their reports, notes and history will be moved into this group.</p>
               </> : dialog === "split" ? <>
-                <h2 id="action-dialog-title">Split selected occurrences</h2>
-                <p>Selected occurrences move into a new open group. At least one occurrence must remain here.</p>
-                {selectedEvents.length >= group.occurrence_count && <p role="alert">Select fewer than all occurrences to split.</p>}
+                <h2 id="action-dialog-title">Split selected reports</h2>
+                <p>Selected reports move into a new open group. At least one report must remain here.</p>
+                {selectedEvents.length >= group.occurrence_count && <p role="alert">Select fewer than all reports to split.</p>}
                 <label htmlFor="split-representative">Representative for the new group (optional)</label>
-                <select id="split-representative" value={splitRepresentative} onChange={e => setSplitRepresentative(e.target.value)}><option value="">First selected occurrence</option>{events.filter(ev => selectedEvents.includes(ev.id)).map(ev => <option key={ev.id} value={ev.id}>{ev.id}</option>)}</select>
+                <select id="split-representative" value={splitRepresentative} onChange={e => setSplitRepresentative(e.target.value)}><option value="">First selected report</option>{events.filter(ev => selectedEvents.includes(ev.id)).map(ev => <option key={ev.id} value={ev.id}>{ev.id}</option>)}</select>
               </> : <>
-                <h2 id="action-dialog-title">Delete this occurrence?</h2>
+                <h2 id="action-dialog-title">Delete this report?</h2>
                 <p>Its delivery records will be removed. Copies already sent to destinations cannot be recalled.</p>
-                {group.occurrence_count === 1 && <p role="alert">This is the last occurrence. The group and its notes will also be deleted, and you will return to the inbox.</p>}
+                {group.occurrence_count === 1 && <p role="alert">This is the last report. The group and its notes will also be deleted, and you will return to the inbox.</p>}
               </>}
               {error && <p role="alert" className="error-message">{error}</p>}
-              <div className="action-row"><button className="quiet-button" onClick={closeDialog} disabled={saving}>Cancel</button><button className={dialog === "delete" ? "danger-button" : ""} onClick={() => void confirmAction()} disabled={saving || (dialog === "merge" && sourceIds.length === 0) || (dialog === "split" && (!selectedEvents.length || selectedEvents.length >= group.occurrence_count))}>{saving ? "Working…" : dialog === "merge" ? "Confirm merge" : dialog === "split" ? "Confirm split" : "Delete occurrence"}</button></div>
+              <div className="action-row"><button className="quiet-button" onClick={closeDialog} disabled={saving}>Cancel</button><button className={dialog === "delete" ? "danger-button" : ""} onClick={() => void confirmAction()} disabled={saving || (dialog === "merge" && sourceIds.length === 0) || (dialog === "split" && (!selectedEvents.length || selectedEvents.length >= group.occurrence_count))}>{saving ? "Working…" : dialog === "merge" ? "Confirm merge" : dialog === "split" ? "Confirm split" : "Delete report"}</button></div>
             </section>
           </div>
         )}

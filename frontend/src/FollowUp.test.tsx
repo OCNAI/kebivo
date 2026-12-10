@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DashboardSummary } from './DashboardSummary';
 import { GroupDetail } from './GroupDetail';
-import { Inbox } from './Inbox';
+import { FollowUp, Inbox } from './Inbox';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -13,6 +13,31 @@ const base = { project: { id: 'p1', name: 'Support', slug: 'support' }, event_ty
 const quiet = { ...base, id: 'g1', representative: { event_id: 'e1', question_excerpt: 'Do you ship to Canada?' }, status: 'resolved', resolved_at: daysAgo(3), reopened: null, resolution_note: { id: 'n1', body: 'Added Canada to the FAQ' } };
 const back = { ...base, id: 'g2', representative: { event_id: 'e2', question_excerpt: 'Can I return an item?' }, status: 'open', resolved_at: null, reopened: { reopened_at: daysAgo(1), resolved_at: '2026-11-10T12:00:00Z', new_occurrences: 2 }, resolution_note: null };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('reopening report summary', () => {
+  it('shows an answer, omits a repeated group title when unanswered, and quotes a different question', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    const title = 'Do you ship to Canada?';
+    const group = (question_excerpt: string, previous_answer_excerpt?: string) => ({
+      status: 'open', representative: { question_excerpt: title },
+      reopened: { reopened_at: new Date(now).toISOString(), resolved_at: null, new_occurrences: 1, report: { event_id: 'e1', question_excerpt, previous_answer_excerpt, received_at: new Date(now).toISOString() } },
+    });
+    try {
+      await act(async () => { root.render(<FollowUp group={group(title, 'Yes, we ship there.')} />); });
+      expect(container.textContent).toContain('Your bot answered: Yes, we ship there.');
+      expect(container.querySelector('q')?.textContent).toBe('Yes, we ship there.');
+
+      await act(async () => { root.render(<FollowUp group={group(' do you ship TO canada? ')} />); });
+      expect(container.textContent).toMatch(/Report that reopened it, .*\./);
+      expect(container.querySelector('q')).toBeNull();
+      expect(container.textContent).not.toContain('Your bot answered');
+
+      await act(async () => { root.render(<FollowUp group={group('Can I return an item?')} />); });
+      expect(container.querySelector('q')?.textContent).toBe('Can I return an item?');
+    } finally { act(() => root.unmount()); container.remove(); }
+  });
+});
 
 describe('whether a fix worked', () => {
   let root: Root;
@@ -47,10 +72,10 @@ describe('whether a fix worked', () => {
     const navigate = vi.fn((url: string) => window.history.pushState({}, '', url));
     await act(async () => { root.render(<Inbox path="/inbox" navigate={navigate} />); await tick(); });
     const rows = [...container.querySelectorAll('tbody tr')].map(row => row.textContent ?? '');
-    expect(rows[0]).toContain('Resolved 3 days ago, no new occurrences since');
+    expect(rows[0]).toContain('Resolved 3 days ago, no new reports since');
     expect(rows[0]).toContain('You changed: Added Canada to the FAQ');
     expect(rows[1]).toContain('Reopened');
-    expect(rows[1]).toContain(`2 new since you resolved it on ${new Date('2026-11-10T12:00:00Z').toLocaleDateString()}`);
+    expect(rows[1]).toContain(`2 new reports since you resolved it on ${new Date('2026-11-10T12:00:00Z').toLocaleDateString()}`);
     const toggle = [...container.querySelectorAll<HTMLButtonElement>('.status-toggle')].find(button => button.textContent?.startsWith('Reopened'))!;
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     expect(toggle.textContent).toBe('Reopened 1');
@@ -78,17 +103,19 @@ describe('whether a fix worked', () => {
     const followUps = [...container.querySelectorAll('.follow-up')].map(node => node.textContent ?? '');
     expect(followUps.length).toBeGreaterThanOrEqual(2); // table row and responsive card
     expect(followUps.every(text => text.includes('A report was added to this group after it was resolved. Review this group before deciding whether the fix held.'))).toBe(true);
-    expect(followUps.join(' ')).not.toMatch(/no new occurrences|other report/i);
+    expect(followUps.join(' ')).not.toMatch(/no new reports|other report/i);
 
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await tick(); });
     const detailFollowUp = container.querySelector('.follow-up')?.textContent ?? '';
     expect(detailFollowUp).toContain('A report was added to this group after it was resolved. Review this group before deciding whether the fix held.');
-    expect(detailFollowUp).not.toMatch(/no new occurrences|other report/i);
+    expect(detailFollowUp).not.toMatch(/no new reports|other report/i);
   });
 
   it('links the 7-day tiles to the filtered inbox', async () => {
     const navigate = vi.fn();
     await act(async () => { root.render(<DashboardSummary navigate={navigate} />); await tick(); });
+    expect(container.querySelector('#summary-total')?.parentElement?.textContent).toContain('Reports');
+    expect(container.querySelector('#summary-total')?.parentElement?.textContent).not.toContain('Events');
     const week = container.querySelector('[aria-labelledby="summary-week"]')!;
     expect(week.querySelector('h3')?.textContent).toBe('Last 7 days');
     const tile = (label: string) => [...week.querySelectorAll('a')].find(link => link.querySelector('span')?.textContent?.startsWith(label))!;
@@ -103,7 +130,7 @@ describe('whether a fix worked', () => {
     const resolved = [...container.querySelectorAll<HTMLButtonElement>('.group-status button')].find(button => button.textContent === 'Resolved')!;
     await act(async () => { resolved.click(); await tick(); await tick(); });
     expect(requests.filter(request => request.method === 'PATCH').map(request => request.body)).toEqual([{ status: 'resolved' }]);
-    expect(container.querySelector('h1 + button + .group-chips + .follow-up')?.textContent).toContain('no new occurrences since');
+    expect(container.querySelector('h1 + button + .group-chips + .follow-up')?.textContent).toContain('no new reports since');
     const input = container.querySelector<HTMLInputElement>('#resolve-change')!;
     expect(container.querySelector('label[for="resolve-change"]')?.textContent).toBe('What did you change? (optional)');
     expect(document.activeElement).toBe(input);
@@ -123,6 +150,6 @@ describe('whether a fix worked', () => {
     await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Skip')!.click(); });
     expect(container.querySelector('#resolve-change')).toBeNull();
     expect(requests.some(request => request.method === 'POST')).toBe(false);
-    expect(container.textContent).toContain('no new occurrences since');
+    expect(container.textContent).toContain('no new reports since');
   });
 });

@@ -88,7 +88,7 @@ const WEEKDAYS = [
 ];
 const modeLabel = (mode: string) =>
   mode === "every_occurrence"
-    ? "Every occurrence"
+    ? "Every report"
     : mode === "weekly_digest"
       ? "Weekly digest"
       : "New groups only";
@@ -774,10 +774,10 @@ export function Destinations({ navigate }: { navigate: (url: string) => void }) 
                 onChange={(e) => setMode(e.target.value)}
               >
                 <option value="new_groups_only">New groups only</option>
-                <option value="every_occurrence">Every occurrence</option>
+                <option value="every_occurrence">Every report</option>
                 <option value="weekly_digest">Weekly digest</option>
               </select>
-              <p className="help-text">New groups only sends for new or reopened groups; every occurrence sends each report. Reopening a group sends a new notification in either mode. Weekly digest sends one message a week with the top open groups instead.</p>
+              <p className="help-text">New groups only sends for new or reopened groups. Every report sends an individual notification. Reopening a group sends a new notification in either mode. Weekly digest sends one message a week with the top open groups instead.</p>
               {mode === "weekly_digest" && (
                 <>
                   <label htmlFor="digest_weekday">Digest day</label>

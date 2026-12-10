@@ -129,7 +129,7 @@ test('record demo frames', async ({ browser, baseURL }) => {
 
   // Scene 3: merge the earlier duplicate into the new group.
   await row.getByRole('link', { name: GAP_QUESTION }).click();
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await page.locator('.triage-more summary').click();
   await page.getByRole('button', { name: 'Merge groups' }).click();
   await page.getByLabel('Search compatible groups').fill('VPN');
@@ -138,7 +138,7 @@ test('record demo frames', async ({ browser, baseURL }) => {
   await frame(page, '3|Duplicates merge', 2800);
   await page.getByRole('button', { name: 'Confirm merge' }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(page.getByText('2 occurrences').first()).toBeVisible();
+  await expect(page.getByText('2 reports').first()).toBeVisible();
   await frame(page, '3|Duplicates merge', 2000);
   await page.getByRole('heading', { name: 'Group history' }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 90));
   await expect(page.getByText('Merged').first()).toBeVisible();
