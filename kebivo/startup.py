@@ -24,7 +24,8 @@ LOCK_NAME = ".kebivo.lock"
 BACKUP_PREFIX = "pre-upgrade-"
 BACKUP_SUFFIX = ".sqlite3"
 DATABASE_FILE_SUFFIXES = ("", "-wal", "-shm")
-TEMPORARY_BACKUP_PATTERNS = (".pre-upgrade-*.tmp", ".app-sqlite-*.tmp")
+# The trailing "*" also matches SQLite -wal, -shm and -journal sidecars.
+TEMPORARY_BACKUP_PATTERNS = (".pre-upgrade-*.tmp", ".app-sqlite-*.tmp*")
 
 
 class StartupError(RuntimeError):

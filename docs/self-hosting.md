@@ -319,7 +319,7 @@ The container exits and the log ends with a line that names the problem. For exa
 - `Cannot write to /data as uid 10001. Fix: …`: see [Data directory not writable](#data-directory-not-writable).
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
 - `Can't locate revision identified by '…'`: the database was migrated by a newer Kebivo release. Start that release or restore a compatible backup.
-- `Permission denied: '/data/.kebivo.lock'`: Kebivo cannot open the instance lock on the data volume. Give uid 10001 write access to `/data` and start again.
+- `Permission denied: '/data/.kebivo.lock'`: Kebivo cannot open the instance lock on the data volume, usually because files in it belong to another user such as root. Give uid 10001 ownership of the volume and its files, for example `sudo chown -R 10001:10001 <host directory>`, and start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
 
 ### Data directory not writable

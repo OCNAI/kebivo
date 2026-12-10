@@ -242,16 +242,13 @@ def test_sqlite_uri_mode_never_generates_keys_for_existing_database(
         assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("0018",)
 
 
-@pytest.mark.parametrize("character", ["?", "#"])
-def test_database_path_rejects_url_delimiters_before_creating_keys(
-    tmp_path: Path, character: str
-) -> None:
-    database = tmp_path / f"app{character}data.sqlite3"
+def test_database_path_rejects_query_delimiter_before_creating_keys(tmp_path: Path) -> None:
+    database = tmp_path / "app?data.sqlite3"
     secrets = tmp_path / "secrets.env"
     env = {"DATABASE_PATH": str(database), "KEBIVO_SECRETS_FILE": str(secrets)}
-    with pytest.raises(SettingsError, match=r"DATABASE_PATH must not contain \? or #"):
+    with pytest.raises(SettingsError, match=r"DATABASE_PATH must not contain \?"):
         generate(env)
-    with pytest.raises(SettingsError, match=r"DATABASE_PATH must not contain \? or #"):
+    with pytest.raises(SettingsError, match=r"DATABASE_PATH must not contain \?"):
         Settings.from_env(env)
     assert not secrets.exists()
 

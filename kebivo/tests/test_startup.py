@@ -112,11 +112,16 @@ def test_upgrade_keeps_only_the_latest_checked_backup(
     stale.write_bytes(b"old backup")
     personal = database.with_name("pre-upgrade-my-notes.sqlite3")
     personal.write_bytes(b"personal backup")
+    # The app runs in WAL mode, so the backup copy gets -wal and -shm files.
+    with sqlite3.connect(database) as db:
+        db.execute("PRAGMA journal_mode=WAL")
 
     backup = prepare_database(database, config)
 
     assert backup == database.with_name(f"pre-upgrade-{BEFORE_HEAD}.sqlite3")
     assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == sorted([backup, personal])
+    # The backup's temporary copy and its SQLite sidecar files are gone.
+    assert list(database.parent.glob(".*")) == []
     assert personal.read_bytes() == b"personal backup"
     with sqlite3.connect(backup) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -188,7 +193,12 @@ def test_lock_permission_error_stops_startup_without_traceback(
 
 
 def test_interrupted_backup_files_are_removed_at_start(tmp_path: Path) -> None:
-    for name in (".pre-upgrade-old.tmp", ".app-sqlite-old.tmp"):
+    for name in (
+        ".pre-upgrade-old.tmp",
+        ".app-sqlite-old.tmp",
+        ".app-sqlite-old.tmp-wal",
+        ".app-sqlite-old.tmp-shm",
+    ):
         (tmp_path / name).write_bytes(b"large interrupted backup")
     kept = tmp_path / "pre-upgrade-my-notes.sqlite3"
     kept.write_bytes(b"mine")
@@ -326,6 +336,28 @@ def test_url_only_query_parameter_backs_up_the_served_database(
         assert "digest_weekday" not in {
             row[1] for row in db.execute("PRAGMA table_info(destinations)")
         }
+
+
+def test_url_only_database_with_hash_in_path_upgrades(
+    migrations: tuple[Path, Config], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, config = migrations
+    database = migrations[0].with_name("my#kebivo.sqlite3")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    command.upgrade(config, BEFORE_HEAD)
+    environment = {**os.environ, "APP_ENV": "test"}
+    environment.pop("DATABASE_PATH", None)
+    subprocess.run(
+        [sys.executable, "-m", "kebivo.startup", sys.executable, "-c", "pass"],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert current_revision(database) == HEAD
+    backup = database.with_name(f"pre-upgrade-{BEFORE_HEAD}.sqlite3")
+    assert current_revision(backup) == BEFORE_HEAD
 
 
 @pytest.mark.parametrize("uri_key", ["uri", "URI"])

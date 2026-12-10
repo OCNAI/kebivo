@@ -32,6 +32,11 @@ def _temporary_path(parent: Path) -> Path:
     return Path(name)
 
 
+def _remove_temporary(path: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path.with_name(path.name + suffix).unlink(missing_ok=True)
+
+
 def backup(database: Path) -> None:
     if not database.is_file():
         raise RuntimeError(f"SQLite database does not exist: {database}")
@@ -44,7 +49,7 @@ def backup(database: Path) -> None:
             shutil.copyfileobj(backup_file, sys.stdout.buffer)
         sys.stdout.buffer.flush()
     finally:
-        temporary.unlink(missing_ok=True)
+        _remove_temporary(temporary)
 
 
 def restore(database: Path) -> None:
@@ -74,7 +79,7 @@ def restore(database: Path) -> None:
         finally:
             os.close(directory)
     finally:
-        temporary.unlink(missing_ok=True)
+        _remove_temporary(temporary)
 
 
 def main() -> None:

@@ -176,8 +176,9 @@ class Settings:
         database_path = values.get("DATABASE_PATH", url_path)
         if not database_path.strip():
             raise SettingsError("DATABASE_PATH must be non-empty")
-        if "DATABASE_PATH" in values and any(char in database_path for char in "?#"):
-            raise SettingsError("DATABASE_PATH must not contain ? or #")
+        # SQLAlchemy reads "?" as the start of the query string; "#" is kept.
+        if "DATABASE_URL" not in values and "?" in database_path:
+            raise SettingsError("DATABASE_PATH must not contain ?")
         if environment == "production" and database_path == ":memory:":
             raise SettingsError("DATABASE_PATH must be persistent in production")
         # Startup, migrations, backups and the app must all use one file.
