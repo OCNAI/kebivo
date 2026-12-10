@@ -290,7 +290,7 @@ def test_ingest_token_limit_has_no_extra_rows(tmp_path: Path) -> None:
     with app.state.session_factory() as db:
         principal, _ = authenticate_bearer(db, app.state.settings, token)
     settings = replace(app.state.settings, feedback_rate_limit_per_token=1)
-    limiter = FixedWindowLimiter()
+    limiter = FixedWindowLimiter(clock=lambda: 59.999)
 
     def submit() -> Any:
         return anyio.run(
@@ -314,13 +314,13 @@ def test_ingest_token_limit_has_no_extra_rows(tmp_path: Path) -> None:
     assert counts(app) == before
 
 
-def test_limiter_prunes_expired_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("kebivo.feedback_limits.time.monotonic", lambda: 1.0)
-    limiter = FixedWindowLimiter()
+def test_limiter_prunes_expired_windows() -> None:
+    now = [1.0]
+    limiter = FixedWindowLimiter(clock=lambda: now[0])
     for index in range(100):
         limiter.check("token", str(index), 1)
     assert len(limiter._counts) == 100
-    monkeypatch.setattr("kebivo.feedback_limits.time.monotonic", lambda: 61.0)
+    now[0] = 61.0
     limiter.check("token", "new", 1)
     assert list(limiter._counts) == [("token", "new")]
 

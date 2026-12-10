@@ -3,7 +3,7 @@
 import math
 import threading
 import time
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -12,13 +12,14 @@ from kebivo.auth import _peer_ip
 
 
 class FixedWindowLimiter:
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._lock = threading.Lock()
+        self._clock = clock
         self._counts: dict[tuple[str, Hashable], tuple[int, int]] = {}
         self._window: int | None = None
 
     def check(self, kind: str, key: Hashable, limit: int) -> None:
-        now = time.monotonic()
+        now = self._clock()
         window = math.floor(now / 60)
         with self._lock:
             if self._window != window:
