@@ -230,6 +230,7 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
     return {
         "event_id": event.id,
         "question_excerpt": event.question[:280],
+        "previous_answer_excerpt": event.previous_answer[:280] if event.previous_answer else None,
         "received_at": _iso_utc(event.created_at),
     }
 

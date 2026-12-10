@@ -1,6 +1,7 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, setLlmScenario, signIn } from './helpers';
 import { seed, type Seeded } from './seed';
 
@@ -9,6 +10,8 @@ import { seed, type Seeded } from './seed';
 // built-in sample data, captures it, removes it, then seeds the database for the other screenshots.
 const OUT = path.resolve(process.cwd(), '../docs/images');
 const HERO = path.resolve(process.cwd(), '../docs/assets/screenshots');
+const ISSUE_SHOTS = path.resolve(process.cwd(), '../artifacts/day-two');
+const screenshotAxeResults: { name: string; width: number; violations: number; seriousOrCritical: number }[] = [];
 test.skip(!process.env.E2E_SCREENSHOTS, 'set by scripts/e2e-ui.sh screenshots');
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(180_000);
@@ -18,6 +21,7 @@ let page: Page;
 
 test.beforeAll(async ({ browser }) => {
   mkdirSync(OUT, { recursive: true });
+  mkdirSync(ISSUE_SHOTS, { recursive: true });
   page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })).newPage();
 });
 
@@ -26,6 +30,13 @@ async function shot(name: string, target?: Locator, fullPage = false) {
   const file = path.join(OUT, name);
   if (target) await target.screenshot({ path: file });
   else await page.screenshot({ path: file, fullPage });
+}
+
+async function issueShot(target: Page, name: string, width: number) {
+  await target.waitForLoadState('networkidle');
+  const results = await new AxeBuilder({ page: target }).analyze();
+  screenshotAxeResults.push({ name, width, violations: results.violations.length, seriousOrCritical: results.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical').length });
+  await target.screenshot({ path: path.join(ISSUE_SHOTS, `${name}-${width}.png`), fullPage: true });
 }
 
 async function openProject(name: string) {
@@ -67,7 +78,7 @@ test('00 first-run setup with the built-in sample data', async ({ browser, baseU
 
   // The sample Canada group as someone closing it out sees it, on a laptop and a phone.
   await shopRows.first().getByRole('link').first().click();
-  await expect(hero.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(hero.getByRole('heading', { name: 'Reports' })).toBeVisible();
   const groupUrl = hero.url();
   mkdirSync(path.resolve(process.cwd(), '../artifacts/group-detail'), { recursive: true });
   for (const [width, height] of [[390, 844], [1280, 800]]) {
@@ -75,7 +86,7 @@ test('00 first-run setup with the built-in sample data', async ({ browser, baseU
     await signIn(viewer);
     await expect(viewer.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
     await viewer.goto(groupUrl);
-    await expect(viewer.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+    await expect(viewer.getByRole('heading', { name: 'Reports' })).toBeVisible();
     await viewer.waitForLoadState('networkidle');
     const out = (suffix: string) => path.resolve(process.cwd(), `../artifacts/group-detail/canada-${width}x${height}${suffix}.png`);
     await viewer.screenshot({ path: out('') });
@@ -101,6 +112,17 @@ test('10 sign-in', async ({ browser }) => {
   await anon.goto('/');
   await expect(anon.getByRole('heading', { name: 'Sign in to your workspace' })).toBeVisible();
   await anon.screenshot({ path: path.join(OUT, '10-sign-in.png') });
+  for (const width of [1280, 390]) {
+    await anon.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+    await anon.getByLabel('Email address').fill(`wrong-${width}@example.invalid`);
+    await anon.getByLabel('Password', { exact: true }).fill('incorrect-password');
+    await anon.getByRole('button', { name: 'Sign in' }).click();
+    await expect(anon.getByRole('alert')).toHaveText('Wrong email or password.');
+    await expect(anon.getByLabel('Email address')).toBeFocused();
+    await issueShot(anon, 'sign-in-error', width);
+    if (width === 1280) await anon.goto('/');
+  }
+  await anon.context().close();
 });
 
 test('01 dashboard', async () => {
@@ -132,7 +154,7 @@ test('02 inbox default filters', async () => {
 
 test('03 group detail', async () => {
   await page.goto(`/inbox/groups/${data.hrGroupId}`);
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await shot('03-group-detail.png', undefined, true);
 });
 
@@ -178,4 +200,34 @@ test('09 LLM settings', async ({ request }) => {
   await page.getByRole('button', { name: 'Test connection' }).first().click();
   await expect(page.getByText('Connection successful; expected answer received.')).toBeVisible();
   await shot('09-llm-settings.png');
+});
+
+test('11 day-two dashboard screenshots at desktop and phone sizes with axe counts', async ({ browser }) => {
+  mkdirSync(ISSUE_SHOTS, { recursive: true });
+  for (const width of [1280, 390]) {
+    const height = width === 390 ? 844 : 800;
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+    const target = await context.newPage();
+    await signIn(target);
+    await expect(target.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+    await issueShot(target, 'dashboard', width);
+    await target.goto('/inbox');
+    await expect(target.getByRole('heading', { name: 'Group inbox', level: 1 })).toBeVisible();
+    await issueShot(target, 'inbox', width);
+    for (const [name, groupId] of [['resolved-under-24h', data.quietGroupId], ['reopened-with-answer', data.reopenedGroupId], ['history', data.reopenedGroupId]] as const) {
+      await target.goto(`/inbox/groups/${groupId}`);
+      await expect(target.getByRole('heading', { name: 'Reports' })).toBeVisible();
+      if (name === 'resolved-under-24h') {
+        await expect(target.locator('.follow-up')).toContainText('no new reports since');
+        await expect(target.locator('.follow-up-traffic')).toHaveCount(0);
+      } else if (name === 'reopened-with-answer') {
+        await expect(target.locator('.follow-up')).toContainText('Your bot answered: You can update the address from Account settings before the order ships.');
+      } else {
+        await expect(target.getByRole('heading', { name: 'Group history' })).toBeVisible();
+      }
+      await issueShot(target, name, width);
+    }
+    await context.close();
+  }
+  writeFileSync(path.join(ISSUE_SHOTS, 'axe-results.json'), `${JSON.stringify(screenshotAxeResults, null, 2)}\n`);
 });

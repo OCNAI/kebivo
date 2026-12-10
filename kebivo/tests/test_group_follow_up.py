@@ -88,6 +88,31 @@ def test_resolved_then_reopened_by_recurrence(tmp_path: Path) -> None:
     app.state.engine.dispose()
 
 
+def test_reopening_report_includes_previous_answer_excerpt_or_null(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    with_answer = _group(client, project["id"], token)
+    without_answer_event = post(client, token, {**QUESTION, "question": "Do you ship to Europe?"})
+    without_answer = str(
+        client.get(f"/api/v1/admin/feedback/{without_answer_event.json()['event_id']}").json()[
+            "group"
+        ]["id"]
+    )
+    for group_id, question in (
+        (with_answer, QUESTION),
+        (without_answer, {**QUESTION, "question": "Do you ship to Europe?"}),
+    ):
+        _resolve(client, group_id)
+        payload = (
+            {**question, "previous_answer": "A" * 300} if group_id == with_answer else question
+        )
+        post(client, token, payload)
+    first = client.get(f"/api/v1/admin/groups/{with_answer}").json()
+    second = client.get(f"/api/v1/admin/groups/{without_answer}").json()
+    assert first["reopened"]["report"]["previous_answer_excerpt"] == "A" * 280
+    assert second["reopened"]["report"]["previous_answer_excerpt"] is None
+    app.state.engine.dispose()
+
+
 def test_note_on_resolve_is_optional_and_needs_a_resolved_group(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     group_id = _group(client, project["id"], token)

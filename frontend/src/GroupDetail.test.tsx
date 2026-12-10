@@ -1,10 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { GroupDetail } from "./GroupDetail";
+import { GroupDetail, historyActionSentence } from "./GroupDetail";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 describe("group detail safety and sections", () => {
+  it("maps history actions to plain sentences and preserves unknown action names", () => {
+    const item = (action: string, extra: Record<string, unknown> = {}) => ({ id: "h1", action, created_at: "2026-01-02T03:04:05Z", ...extra });
+    expect(historyActionSentence(item("created"))).toBe("Group created");
+    expect(historyActionSentence(item("occurrence_added"))).toBe("Report added");
+    expect(historyActionSentence(item("note_added"))).toBe("Note added");
+    expect(historyActionSentence(item("status_changed", { actor_type: "system", from_status: "resolved", to_status: "open" }))).toBe("Reopened by a new report");
+    expect(historyActionSentence(item("status_changed", { actor_type: "system", from_status: "open", to_status: "resolved" }))).toBe("Marked resolved");
+    expect(historyActionSentence(item("status_changed", { actor_type: "admin", from_status: "open", to_status: "in_progress" }))).toBe("Moved from Open to In progress");
+    expect(historyActionSentence(item("merged", { details: { source_group_ids: ["g1", "g2"], moved_events: 3 } }))).toBe("Merged 2 groups (3 reports)");
+    expect(historyActionSentence(item("split_out", { details: { moved_events: 1 } }))).toBe("Moved 1 report to another group");
+    expect(historyActionSentence(item("split_in", { details: { moved_events: 2 } }))).toBe("Received 2 reports from another group");
+    expect(historyActionSentence(item("future_action"))).toBe("future_action");
+  });
   let root: Root;
   let container: HTMLDivElement;
   beforeEach(() => {
@@ -84,7 +97,7 @@ describe("group detail safety and sections", () => {
     ])
       expect(container.textContent).toContain(title);
     expect(container.querySelector("h1")?.textContent).toBe("q");
-    expect(container.textContent).toContain("1 occurrence");
+    expect(container.textContent).toContain("1 report");
     expect(container.textContent).toContain("Exact match");
     expect(container.textContent).toContain("Reopened this group");
     const reportedAt = container.querySelector("#event-e1 time");
@@ -111,7 +124,7 @@ describe("group detail safety and sections", () => {
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = String(input);
       if (url.includes("/admin/groups/g1/events")) return new Response(JSON.stringify({ items: [{ id: "e1", event_type: "knowledge_gap", agent_reported: { question: "Q", previous_answer: "Long answer", context: "Long context", conversation_id: "c1" }, system: { submitted_via: "rest" }, tags: [] }], next_cursor: null }));
-      if (url.includes("/admin/groups/g1/history")) return new Response(JSON.stringify({ items: [added(9), added(8), { id: "h7", action: "status_changed", from_status: "resolved", to_status: "open", created_at: "2026-01-02T03:07:00Z" }, added(6), added(5), added(4)], next_cursor: older }));
+      if (url.includes("/admin/groups/g1/history")) return new Response(JSON.stringify({ items: [added(9), added(8), { id: "h7", action: "status_changed", actor_type: "system", from_status: "resolved", to_status: "open", created_at: "2026-01-02T03:07:00Z" }, added(6), added(5), added(4)], next_cursor: older }));
       return base(input, init);
     }) as typeof fetch;
     const render = async () => { await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await new Promise((resolve) => setTimeout(resolve, 0)); }); };
@@ -126,9 +139,9 @@ describe("group detail safety and sections", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(button.textContent).toBe("Show less");
     expect(text.className).toBe("");
-    expect(container.textContent).toContain("2 reports added");
-    expect(container.textContent).toContain("3 reports added");
-    expect(container.textContent).toContain("status_changed · resolved → open");
+    expect(container.textContent).toContain("2 reports were added");
+    expect(container.textContent).toContain("3 reports were added");
+    expect(container.textContent).toContain("Reopened by a new report");
     expect(container.textContent).not.toContain("occurrence_added");
     act(() => root.unmount());
     root = createRoot(container);
@@ -137,12 +150,12 @@ describe("group detail safety and sections", () => {
     await render();
     expect(container.textContent).not.toContain("Show full answer");
     expect(container.textContent).not.toContain("Show full context");
-    expect(container.textContent).toContain("2 reports added");
-    expect(container.textContent).toContain("3 or more reports added");
+    expect(container.textContent).toContain("2 reports were added");
+    expect(container.textContent).toContain("3 or more reports were added");
     vi.unstubAllGlobals();
   });
 
-  it("labels each occurrence match method", async () => {
+  it("labels each report match method", async () => {
     const methods = ["initial", "exact", "semantic", "manual_merge", "manual_split"] as const;
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input);
@@ -212,9 +225,9 @@ describe("group detail safety and sections", () => {
       return new Response(JSON.stringify({ id: "g1", status: "open", occurrence_count: 1, representative: { event_id: "e1", question: "q" }, project: { id: "p1", name: "Support" }, event_type: "knowledge_gap", notes: [], tags: [] }));
     }) as typeof fetch;
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={navigate} />); await new Promise(resolve => setTimeout(resolve, 0)); });
-    const trigger = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Delete occurrence")!;
+    const trigger = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Delete report")!;
     await act(async () => { trigger.click(); });
-    expect(container.textContent).toContain("last occurrence");
+    expect(container.textContent).toContain("last report");
     expect(container.textContent).toContain("Copies already sent");
     await act(async () => { (container.querySelector('[role="dialog"] button.danger-button') as HTMLButtonElement).click(); });
     expect(container.textContent).toContain("being delivered, try again shortly");
@@ -224,7 +237,7 @@ describe("group detail safety and sections", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("blocks splitting every occurrence and submits a selected subset then navigates", async () => {
+  it("blocks splitting every report and submits a selected subset then navigates", async () => {
     const requests: { url: string; init?: RequestInit }[] = [];
     const navigate = vi.fn();
     globalThis.fetch = vi.fn(async (input, init) => {
@@ -269,12 +282,12 @@ describe("group detail safety and sections", () => {
     const mergeRequest = requests.find(request => request.url.endsWith("/admin/groups/g1/merge"))!;
     expect(JSON.parse(String(mergeRequest.init?.body))).toEqual({ source_group_ids: ["g2"] });
     expect(navigate).toHaveBeenCalledWith("/inbox/groups/g1");
-    expect(container.textContent).toContain("3 occurrences");
+    expect(container.textContent).toContain("3 reports");
     expect(container.textContent).toContain("e3");
     expect(requests.filter(request => request.url.endsWith("/admin/groups/g1/events"))).toHaveLength(2);
   });
 
-  it("shows copyable trace IDs only when sent, never the user reference, and puts status before occurrences before notes", async () => {
+  it("shows copyable trace IDs only when sent, never the user reference, and puts status before reports before notes", async () => {
     const writeText = vi.fn(async () => {});
     Object.assign(navigator, { clipboard: { writeText } });
     globalThis.fetch = vi.fn(async input => {
@@ -297,7 +310,7 @@ describe("group detail safety and sections", () => {
     await act(async () => { copy.click(); await Promise.resolve(); });
     expect(writeText).toHaveBeenCalledWith("conv_42");
     expect(container.querySelector('[role="status"]')?.textContent).toBe("Conversation ID copied.");
-    const order = ["Status", "Occurrences", "Administrator notes"].map(name => [...container.querySelectorAll("legend, h2, h3")].find(node => node.textContent === name)!);
+    const order = ["Status", "Reports", "Administrator notes"].map(name => [...container.querySelectorAll("legend, h2, h3")].find(node => node.textContent === name)!);
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -313,7 +326,7 @@ describe("group detail safety and sections", () => {
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await new Promise(resolve => setTimeout(resolve, 0)); });
     const selectAll = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Select all 2 for split")!;
     expect(selectAll.disabled).toBe(true);
-    expect(container.querySelector(`#${selectAll.getAttribute("aria-describedby")}`)?.textContent).toBe("Keep at least one occurrence in this group.");
+    expect(container.querySelector(`#${selectAll.getAttribute("aria-describedby")}`)?.textContent).toBe("Keep at least one report in this group.");
   });
 
   it("shows identical reports once, keeps a reopening report apart, and splits a collapsed cluster in one step", async () => {
@@ -338,12 +351,12 @@ describe("group detail safety and sections", () => {
     const toggle = summary.querySelector("button[aria-expanded]")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toBe("Show all 3 loaded");
-    expect(summary.textContent).toContain("More occurrences may follow.");
+    expect(summary.textContent).toContain("More reports may follow.");
     await act(async () => { Array.from(summary.querySelectorAll("button")).find(button => button.textContent === "Select all 3 for split")!.click(); });
     expect(summary.textContent).toContain("3 selected for split");
-    expect(container.querySelector('[aria-label="Select occurrence e1 for split"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Select report e1 for split"]')).toBeNull();
     expect(container.querySelector<HTMLDetailsElement>(".triage-more")!.open).toBe(true);
-    await act(async () => { Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Split selected occurrences (3)")!.click(); });
+    await act(async () => { Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Split selected reports (3)")!.click(); });
     await act(async () => { Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Confirm split")!.click(); });
     expect(JSON.parse(String(requests.find(request => request.url.endsWith("/admin/groups/g1/split"))!.init?.body))).toEqual({ event_ids: ["e1", "e2", "e4"] });
   });
@@ -372,14 +385,14 @@ describe("group detail safety and sections", () => {
       return new Response(JSON.stringify({ id, status: "open", occurrence_count: id === "g2" ? 1 : 2, representative: { event_id: "e2", question: "q" }, project: { id: "p1", name: "Support" }, event_type: "knowledge_gap", notes: [], tags: [] }));
     }) as typeof fetch;
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await new Promise(resolve => setTimeout(resolve, 0)); });
-    await act(async () => { (container.querySelector('[aria-label="Select occurrence e1 for split"]') as HTMLInputElement).click(); });
-    expect(container.textContent).toContain("Split selected occurrences (1)");
+    await act(async () => { (container.querySelector('[aria-label="Select report e1 for split"]') as HTMLInputElement).click(); });
+    expect(container.textContent).toContain("Split selected reports (1)");
     await act(async () => { root.render(<GroupDetail groupId="g2" navigate={() => {}} />); await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(container.textContent).toContain("Split selected occurrences (0)");
-    expect((container.querySelector('[aria-label="Select occurrence e2 for split"]') as HTMLInputElement).checked).toBe(false);
+    expect(container.textContent).toContain("Split selected reports (0)");
+    expect((container.querySelector('[aria-label="Select report e2 for split"]') as HTMLInputElement).checked).toBe(false);
   });
 
-  it("deletes the last occurrence without a request body and returns to the inbox", async () => {
+  it("deletes the last report without a request body and returns to the inbox", async () => {
     const requests: { url: string; init?: RequestInit }[] = [];
     const navigate = vi.fn();
     globalThis.fetch = vi.fn(async (input, init) => {
@@ -391,7 +404,7 @@ describe("group detail safety and sections", () => {
       return new Response(JSON.stringify({ id: "g1", status: "open", occurrence_count: 1, representative: { event_id: "e1", question: "q" }, project: { id: "p1", name: "Support" }, event_type: "knowledge_gap", notes: [], tags: [] }));
     }) as typeof fetch;
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={navigate} />); await new Promise(resolve => setTimeout(resolve, 0)); });
-    await act(async () => { Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Delete occurrence")!.click(); });
+    await act(async () => { Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Delete report")!.click(); });
     await act(async () => { (container.querySelector('[role="dialog"] button.danger-button') as HTMLButtonElement).click(); });
     expect(requests.find(request => request.url.endsWith("/admin/feedback/e1"))?.init).toMatchObject({ method: "DELETE" });
     expect(navigate).toHaveBeenCalledWith("/inbox");

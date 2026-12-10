@@ -19,7 +19,7 @@ describe('group inbox rows', () => {
     }) as typeof fetch;
   });
   afterEach(() => { vi.useRealTimers(); act(() => root.unmount()); container.remove(); window.history.replaceState({}, '', '/'); vi.restoreAllMocks(); });
-  it('shows grouped question, status, occurrences, seen dates, tags and delivery totals', async () => {
+  it('shows grouped question, status, report counts, seen dates, tags and delivery totals', async () => {
     await act(async () => { root.render(<Inbox path="/inbox" navigate={() => {}} />); await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(container.textContent).toContain('Where is the guide?'); expect(container.textContent).toContain('Support'); expect(container.textContent).toContain('IT'); expect(container.textContent).toContain('Open'); expect(container.textContent).toContain('4'); expect(container.textContent).toContain('1 failed'); expect(container.textContent).not.toContain('2 delivered · 1 active · 1 failed');
     expect(container.querySelector('time[title]')).not.toBeNull();

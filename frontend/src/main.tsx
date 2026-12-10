@@ -86,6 +86,7 @@ export function App() {
   const navigate = React.useCallback((url: string) => { history.pushState({}, '', url); setRoute(location.pathname + location.search + location.hash); window.dispatchEvent(new PopStateEvent('popstate')); }, []);
   const appliedRoute = React.useRef('');
   const [admin, setAdmin] = React.useState<Admin | null>(null);
+  const emailInput = React.useRef<HTMLInputElement>(null);
   const [authReady, setAuthReady] = React.useState(false);
   const [projects, setProjects] = React.useState<Project[]>([]);
   const [selected, setSelected] = React.useState<Project | null>(null);
@@ -176,11 +177,12 @@ export function App() {
     return () => { live = false; };
   }, [refreshProjects]);
 
-  async function run<T>(action: () => Promise<T>, success?: (result: T) => void) {
+  async function run<T>(action: () => Promise<T>, success?: (result: T) => void, failed?: () => void) {
     setBusy(true); setError(''); setNotice('');
     try { const result = await action(); success?.(result); }
     catch (e) {
       setError(apiErrorMessage(e));
+      failed?.();
       if (e instanceof ApiError && e.status === 401) { setAdmin(null); setSelectedProject(null); setCsrfToken(null); }
     } finally { setBusy(false); }
   }
@@ -190,7 +192,7 @@ export function App() {
     const data = new FormData(event.currentTarget);
     await run(async () => apiRequest<{ admin: Admin; csrf_token: string }>('auth/login', {
       method: 'POST', body: JSON.stringify({ email: data.get('email'), password: data.get('password') }),
-    }).catch((e: unknown) => { throw e instanceof ApiError && e.status === 401 ? new Error('Wrong email or password.') : e; }), async (session) => { setCsrfToken(session.csrf_token); setAdmin(session.admin); await refreshProjects(false); });
+    }).catch((e: unknown) => { throw e instanceof ApiError && e.status === 401 ? new Error('Wrong email or password.') : e; }), async (session) => { setCsrfToken(session.csrf_token); setAdmin(session.admin); await refreshProjects(false); }, () => emailInput.current?.focus());
   }
 
   async function logout() {
@@ -253,7 +255,7 @@ export function App() {
     <p className="intro">{setupCheckDone ? 'Sign in with the administrator account for this server.' : 'Use the administrator account created from the server command line.'}</p>
     <ErrorMessage message={error} />
     <form onSubmit={login}>
-      <label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="username" required />
+      <label htmlFor="email">Email address</label><input ref={emailInput} id="email" name="email" type="email" autoComplete="username" required />
       <label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required />
       <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
     </form>

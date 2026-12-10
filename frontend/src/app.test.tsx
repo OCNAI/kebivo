@@ -87,6 +87,7 @@ describe('authenticated dashboard', () => {
     await act(async () => { container.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise(resolve => setTimeout(resolve, 0)); });
     removeEventListener('session-expired', expired);
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Wrong email or password.');
+    expect(document.activeElement).toBe(container.querySelector('#email'));
     expect(expired).not.toHaveBeenCalled();
   });
 
