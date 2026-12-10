@@ -42,6 +42,18 @@ describe('telling a fix that held from reporting that broke', () => {
     vi.useRealTimers();
   });
 
+  it('treats a resolve stamped slightly ahead of the browser clock as just resolved', () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-12-10T12:00:00Z');
+    vi.setSystemTime(now);
+    const ahead = { status: 'resolved', resolved_at: new Date(now.getTime() + 1000).toISOString(), project: { id: 'p1' } };
+    act(() => root.render(<FollowUp group={{ ...ahead, reports_since_resolved: 0 }} />));
+    expect(container.textContent).toContain('no new reports since');
+    expect(container.textContent).not.toContain('in 1 second');
+    expect(container.querySelector('.follow-up-traffic')).toBeNull();
+    vi.useRealTimers();
+  });
+
   it('counts the project traffic when the fix held', () => {
     act(() => root.render(<FollowUp group={{ ...resolved, reports_since_resolved: 14 }} />));
     expect(container.textContent).toContain('This project sent 14 other reports in that time.');
@@ -62,7 +74,7 @@ describe('telling a fix that held from reporting that broke', () => {
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await tick(); await tick(); });
     const followUp = container.querySelector('.group-chips + .follow-up')!;
     expect(followUp.textContent).toContain('You changed: Added Canada to the FAQReport that reopened it, ');
-    expect(followUp.textContent).toContain('Do you ship to Canada now?. Your bot answered: We only ship within the United States..');
+    expect(followUp.textContent).toContain('Do you ship to Canada now? Your bot answered: We only ship within the United States.');
     expect(followUp.querySelectorAll('q.safe-text[dir="auto"]')).toHaveLength(2);
     const occurrences = container.querySelector('section[aria-labelledby="occurrences-title"]')!;
     const loadMore = [...occurrences.querySelectorAll('button')].find(button => button.textContent === 'Load more reports');

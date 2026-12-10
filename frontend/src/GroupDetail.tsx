@@ -44,7 +44,7 @@ export function historyActionSentence(item: HistoryItem): string {
   const plural = (value: number, singular: string, pluralForm = `${singular}s`) => `${value} ${value === 1 ? singular : pluralForm}`;
   if (item.action === "status_changed") {
     if (item.actor_type === "system" && item.from_status === "resolved" && item.to_status === "open") return "Reopened by a new report";
-    if (item.actor_type === "system" && item.to_status === "resolved") return "Marked resolved";
+    if (item.to_status === "resolved") return "Marked resolved";
     if (item.from_status && item.to_status) return `Moved from ${statusLabels[item.from_status] ?? item.from_status} to ${statusLabels[item.to_status] ?? item.to_status}`;
     return item.action;
   }
@@ -57,6 +57,10 @@ export function historyActionSentence(item: HistoryItem): string {
   if (item.action === "split_out") return `Moved ${plural(count(item.details?.moved_events), "report")} to another group`;
   if (item.action === "split_in") return `Received ${plural(count(item.details?.moved_events), "report")} from another group`;
   if (item.action === "occurrence_added") return "Report added";
+  if (item.action === "tags_changed") return "Tags changed";
+  if (item.action === "representative_changed") return "Representative changed";
+  if (item.action === "note_deleted") return "Note deleted";
+  if (item.action === "event_deleted") return "Report deleted";
   return item.action;
 }
 const traceIds = [["conversation_id", "Conversation ID"], ["source_event_id", "Source event ID"]] as const;
@@ -522,7 +526,7 @@ export function GroupDetail({
           {deliveries.map((d) => (
             <article className="panel" key={d.id}>
               <p>
-                {d.status} · {d.attempt_count} attempts · event {d.event_id}
+                {d.status} · {d.attempt_count} attempts · report {d.event_id}
               </p>
               <button
                 className="quiet-button"

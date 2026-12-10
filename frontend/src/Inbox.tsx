@@ -16,10 +16,10 @@ export function relativeDate(value: string) {
   const unit = units.find(([size]) => Math.abs(seconds) >= size);
   return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(unit ? Math.round(seconds / unit[0]) : seconds, unit?.[1] ?? 'second');
 }
-const resolvedWithinQuietGrace = (resolvedAt: number) => {
-  const age = Date.now() - resolvedAt;
-  return age >= 0 && age < 24 * 60 * 60 * 1000;
-};
+// A resolved_at slightly ahead of the browser clock still counts as just resolved.
+const resolvedWithinQuietGrace = (resolvedAt: number) => Date.now() - resolvedAt < 24 * 60 * 60 * 1000;
+// Never say "Resolved in 1 second" when the browser clock is behind the server.
+const pastRelativeDate = (value: string) => relativeDate(new Date(Math.min(Date.parse(value), Date.now())).toISOString());
 
 export function FollowUp({ group }: { group: FollowUpInfo }) {
   const note = group.resolution_note && <span className="follow-up-note safe-text" dir="auto" title={group.resolution_note.body}>You changed: {group.resolution_note.body}</span>;
@@ -27,7 +27,7 @@ export function FollowUp({ group }: { group: FollowUpInfo }) {
     const { resolved_at: resolvedAt, new_occurrences: count, report } = group.reopened;
     const title = group.representative?.question_excerpt ?? group.representative?.question;
     const questionDiffers = title?.trim().toLocaleLowerCase() !== report?.question_excerpt.trim().toLocaleLowerCase();
-    return <span className="follow-up"><span className="status status-reopened">Reopened</span> <span>{count} new {count === 1 ? 'report' : 'reports'} since you resolved it{resolvedAt && <> on <time dateTime={resolvedAt} title={exactDate(resolvedAt)}>{new Date(resolvedAt).toLocaleDateString()}</time></>}</span>{note}{report && <span className="follow-up-report">Report that reopened it, <time dateTime={report.received_at} title={exactDate(report.received_at)}>{relativeDate(report.received_at)}</time>.{questionDiffers && <> <q className="safe-text" dir="auto">{report.question_excerpt}</q>.</>}{report.previous_answer_excerpt && <> Your bot answered: <q className="safe-text" dir="auto">{report.previous_answer_excerpt}</q>.</>}</span>}</span>;
+    return <span className="follow-up"><span className="status status-reopened">Reopened</span> <span>{count} new {count === 1 ? 'report' : 'reports'} since you resolved it{resolvedAt && <> on <time dateTime={resolvedAt} title={exactDate(resolvedAt)}>{new Date(resolvedAt).toLocaleDateString()}</time></>}</span>{note}{report && <span className="follow-up-report">Report that reopened it, <time dateTime={report.received_at} title={exactDate(report.received_at)}>{relativeDate(report.received_at)}</time>.{questionDiffers && <> <q className="safe-text" dir="auto">{report.question_excerpt}</q></>}{report.previous_answer_excerpt && <> Your bot answered: <q className="safe-text" dir="auto">{report.previous_answer_excerpt}</q></>}</span>}</span>;
   }
   if (group.status !== 'resolved' || !group.resolved_at) return null;
   const resolvedAt = Date.parse(group.resolved_at);
@@ -38,12 +38,12 @@ export function FollowUp({ group }: { group: FollowUpInfo }) {
   // "No new reports" only means something if the project is still reporting at all.
   const others = group.reports_since_resolved;
   if (others === 0 && resolvedWithinQuietGrace(resolvedAt)) {
-    return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, no new reports since</span>{note}</span>;
+    return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{pastRelativeDate(group.resolved_at)}</time>, no new reports since</span>{note}</span>;
   }
   const traffic = others == null ? null : others > 0
     ? <span className="follow-up-traffic">This project sent {others} other {others === 1 ? 'report' : 'reports'} in that time.</span>
     : <span className="follow-up-traffic follow-up-warning">No reports at all from this project since. {group.project ? <a className="app-link" href={`/?project=${encodeURIComponent(group.project.id)}`}>Check the integration.</a> : 'Check the integration.'}</span>;
-  return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, no new reports since</span>{traffic}{note}</span>;
+  return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{pastRelativeDate(group.resolved_at)}</time>, no new reports since</span>{traffic}{note}</span>;
 }
 
 export function Inbox({ navigate }: { path?: string; navigate: (url: string) => void }) {

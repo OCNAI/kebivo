@@ -5,7 +5,7 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, INTERNAL_LLM, INTERNAL_RECEIVER, resetRece
  * Synthetic data for the README screenshots (docs/images). Everything here is made up:
  * example.org addresses, no real names. Used only by screenshots.spec.ts, on a fresh stack.
  */
-export type Seeded = { supportProjectId: string; failedDeliveryId: string; hrGroupId: string; quietGroupId: string; reopenedGroupId: string };
+export type Seeded = { supportProjectId: string; failedDeliveryId: string; hrGroupId: string };
 
 class Admin {
   constructor(private api: APIRequestContext, private csrf: string) {}
@@ -144,13 +144,7 @@ export async function seed(baseURL: string): Promise<Seeded> {
   await admin.call('POST', `/admin/groups/${hrGroup.id}/notes`, { body: 'Answer added to the HR handbook.' });
   await admin.call('PATCH', `/admin/groups/${hrGroup.id}/tags`, { add: ['policy'], remove: [] });
 
-  const quietQuestion = 'Where can I update my notification preferences?';
-  await send(hrToken, quietQuestion, []);
-  const quietGroup = (await admin.call<{ items: (Id & { representative: { question_excerpt: string } })[] }>('GET', '/admin/groups?limit=100')).items.find(group => group.representative.question_excerpt.startsWith(quietQuestion))!;
-  await admin.call('PATCH', `/admin/groups/${quietGroup.id}`, { status: 'resolved' });
-  await admin.call('POST', `/admin/groups/${quietGroup.id}/notes`, { body: 'Added a notification preferences section to the help page.', resolution: true });
-
   await bare.dispose();
   await api.dispose();
-  return { supportProjectId: support.id, failedDeliveryId: failed.id, hrGroupId: hrGroup.id, quietGroupId: quietGroup.id, reopenedGroupId: shipping.id };
+  return { supportProjectId: support.id, failedDeliveryId: failed.id, hrGroupId: hrGroup.id };
 }

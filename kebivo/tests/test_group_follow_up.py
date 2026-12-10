@@ -108,7 +108,7 @@ def test_reopening_report_includes_previous_answer_excerpt_or_null(tmp_path: Pat
         post(client, token, payload)
     first = client.get(f"/api/v1/admin/groups/{with_answer}").json()
     second = client.get(f"/api/v1/admin/groups/{without_answer}").json()
-    assert first["reopened"]["report"]["previous_answer_excerpt"] == "A" * 280
+    assert first["reopened"]["report"]["previous_answer_excerpt"] == "A" * 279 + "…"
     assert second["reopened"]["report"]["previous_answer_excerpt"] is None
     app.state.engine.dispose()
 

@@ -11,7 +11,12 @@ describe("group detail safety and sections", () => {
     expect(historyActionSentence(item("occurrence_added"))).toBe("Report added");
     expect(historyActionSentence(item("note_added"))).toBe("Note added");
     expect(historyActionSentence(item("status_changed", { actor_type: "system", from_status: "resolved", to_status: "open" }))).toBe("Reopened by a new report");
-    expect(historyActionSentence(item("status_changed", { actor_type: "system", from_status: "open", to_status: "resolved" }))).toBe("Marked resolved");
+    expect(historyActionSentence(item("status_changed", { actor_type: "admin", from_status: "open", to_status: "resolved" }))).toBe("Marked resolved");
+    expect(historyActionSentence(item("status_changed", { actor_type: "admin", from_status: "in_progress", to_status: "resolved" }))).toBe("Marked resolved");
+    expect(historyActionSentence(item("tags_changed"))).toBe("Tags changed");
+    expect(historyActionSentence(item("representative_changed"))).toBe("Representative changed");
+    expect(historyActionSentence(item("note_deleted"))).toBe("Note deleted");
+    expect(historyActionSentence(item("event_deleted"))).toBe("Report deleted");
     expect(historyActionSentence(item("status_changed", { actor_type: "admin", from_status: "open", to_status: "in_progress" }))).toBe("Moved from Open to In progress");
     expect(historyActionSentence(item("merged", { details: { source_group_ids: ["g1", "g2"], moved_events: 3 } }))).toBe("Merged 2 groups (3 reports)");
     expect(historyActionSentence(item("split_out", { details: { moved_events: 1 } }))).toBe("Moved 1 report to another group");
