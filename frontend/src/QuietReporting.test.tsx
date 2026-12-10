@@ -54,6 +54,26 @@ describe('telling a fix that held from reporting that broke', () => {
     vi.useRealTimers();
   });
 
+  it('does not show a future relative time for the report that reopened a group', () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-12-10T12:00:00Z');
+    vi.setSystemTime(now);
+    const receivedAt = new Date(now.getTime() + 3000).toISOString();
+    act(() => root.render(<FollowUp group={{
+      status: 'open',
+      reopened: {
+        reopened_at: receivedAt,
+        resolved_at: new Date(now.getTime() - DAY).toISOString(),
+        new_occurrences: 1,
+        report: { event_id: 'e1', question_excerpt: 'Where is my order?', received_at: receivedAt },
+      },
+    }} />));
+    const reportLine = container.querySelector('.follow-up-report')!;
+    expect(reportLine.textContent).toContain('Report that reopened it,');
+    expect(reportLine.textContent).not.toContain('in ');
+    vi.useRealTimers();
+  });
+
   it('counts the project traffic when the fix held', () => {
     act(() => root.render(<FollowUp group={{ ...resolved, reports_since_resolved: 14 }} />));
     expect(container.textContent).toContain('This project sent 14 other reports in that time.');

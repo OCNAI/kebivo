@@ -256,7 +256,7 @@ export function Deliveries({ navigate }: { navigate: (url: string) => void }) {
           ) : error ? null : items.length === 0 ? (
             <div className="empty-state">
               <h2>No deliveries yet</h2>
-              <p>A delivery is created when a routing rule matches an event.</p>
+              <p>A delivery is created when a routing rule matches a report.</p>
               <button className="quiet-button" onClick={() => navigate('/destinations')}>Open routing</button>
             </div>
           ) : (
@@ -267,7 +267,7 @@ export function Deliveries({ navigate }: { navigate: (url: string) => void }) {
                     <tr>
                       <th>Time</th>
                       <th>Project</th>
-                      <th>Event</th>
+                      <th>Report</th>
                       <th>Destination</th>
                       <th>State</th>
                       <th>Attempts</th>
@@ -292,7 +292,7 @@ export function Deliveries({ navigate }: { navigate: (url: string) => void }) {
                                 navigate(`/inbox/${x.event_id}`);
                               }}
                             >
-                              View event
+                              View report
                             </a>
                           ) : (
                             <span title={`${date(x.digest_period_start ?? null)} to ${date(x.digest_period_end ?? null)}`}>
