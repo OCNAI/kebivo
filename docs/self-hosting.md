@@ -234,6 +234,29 @@ Before it migrates, the container saves a checked copy of the database next to i
 
 Only one Kebivo can use a data volume at a time. The container holds a lock on `/data/.kebivo.lock` while it runs; a second container on the same volume exits with `Another Kebivo is already using /data; stop it first`, and the first keeps serving. Stop the old container before starting the new one.
 
+**If you started with `docker run`:** Back up the database as described in [Backup and restore](#backup-and-restore), using `docker exec` for this container, and save its matching `/data/kebivo-secrets.env` key file before stopping it:
+
+```sh
+umask 077
+mkdir -p backups
+backup_file="backups/app-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+docker exec kebivo python -m scripts.sqlite_maintenance backup > "$backup_file"
+docker cp kebivo:/data/kebivo-secrets.env ./kebivo.env && chmod 600 ./kebivo.env
+```
+
+After the backup succeeds, replace `0.5.1` below with the release tag you are upgrading to (shown here for a 0.5.0 install), then pull and start that image with the same named volume:
+
+```sh
+docker pull ghcr.io/ocnai/kebivo:0.5.1
+docker stop kebivo && docker rm kebivo
+docker run -d --name kebivo -p 127.0.0.1:8000:8000 \
+  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.5.1
+curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
+docker exec kebivo python -m kebivo.cli version
+```
+
+The `kebivo-data` volume carries the database and key file into the new container. Store the key copy separately from the database backup. `docker volume rm kebivo-data` deletes that data; `docker compose down --volumes` deletes Compose volumes. To go back, restore the backup and start the previous image tag.
+
 1. Read [`CHANGELOG.md`](../CHANGELOG.md) for configuration changes.
 2. Take a backup (above) and keep `.env` or the one-command volume's key file separately.
 3. Update the source and rebuild:
