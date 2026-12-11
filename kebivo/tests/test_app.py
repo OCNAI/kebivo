@@ -335,6 +335,15 @@ def test_trusted_proxy_cidr_error_names_rejected_entry() -> None:
     with pytest.raises(SettingsError) as error:
         Settings.from_env({"TRUSTED_PROXY_IPS": "10.0.0.5, 10.0.0.0/8"})
     assert str(error.value) == (
-        "TRUSTED_PROXY_IPS entry '10.0.0.0/8' is invalid; "
+        "TRUSTED_PROXY_IPS entry 2 ('10.0.0.0/8') is invalid; "
+        "use comma-separated single IP addresses, not CIDR ranges"
+    )
+
+
+def test_invalid_proxy_entry_does_not_echo_arbitrary_value() -> None:
+    with pytest.raises(SettingsError) as error:
+        Settings.from_env({"TRUSTED_PROXY_IPS": "10.0.0.5, my-private-api-token"})
+    assert str(error.value) == (
+        "TRUSTED_PROXY_IPS entry 2 is invalid; "
         "use comma-separated single IP addresses, not CIDR ranges"
     )

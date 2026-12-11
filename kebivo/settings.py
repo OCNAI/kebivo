@@ -239,14 +239,20 @@ class Settings:
 
         proxy_raw = values.get("TRUSTED_PROXY_IPS", "")
         proxy_ips = []
-        for value in proxy_raw.split(","):
+        for position, value in enumerate(proxy_raw.split(","), 1):
             if not value.strip():
                 continue
             try:
                 proxy_ips.append(canonical_ip(value))
             except ValueError:
+                try:
+                    ipaddress.ip_network(value.strip(), strict=False)
+                except ValueError:
+                    entry = str(position)
+                else:
+                    entry = f"{position} ({value.strip()!r})"
                 raise SettingsError(
-                    f"TRUSTED_PROXY_IPS entry {value.strip()!r} is invalid; "
+                    f"TRUSTED_PROXY_IPS entry {entry} is invalid; "
                     "use comma-separated single IP addresses, not CIDR ranges"
                 ) from None
         trusted_proxy_ips = tuple(dict.fromkeys(proxy_ips))

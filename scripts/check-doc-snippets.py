@@ -33,6 +33,8 @@ ASSIGN = re.compile(
     r"|\bread\b[^;&|\n]*?\s(KEBIVO_[A-Z0-9_]+)\b"
     r"|\bfor\s+(KEBIVO_[A-Z0-9_]+)\s+in\b"
 )
+EXPORT = re.compile(r"(?:^|[;&|])\s*export\s+(KEBIVO_[A-Z0-9_]+)\b")
+INLINE_ENV = re.compile(r"(?:^|[;&|])\s*(KEBIVO_[A-Z0-9_]+)=\S+\s+(?:python(?:3)?|node)\b")
 CURL = re.compile(r"""\bcurl((?:\s+(?:'[^']*'|"[^"]*"|[^\s|;&)'"]+))*)""")
 
 
@@ -59,6 +61,10 @@ def shell_blocks(text: str):
 
 def assigned(line: str) -> set[str]:
     return {name for match in ASSIGN.finditer(line) for name in match.groups() if name}
+
+
+def exported(line: str) -> set[str]:
+    return set(EXPORT.findall(line)) | set(INLINE_ENV.findall(line))
 
 
 def code_env_reads(text: str):
@@ -100,7 +106,10 @@ def silent_without_fail(args: str) -> bool:
 def check(path: Path, *, base: Path = root) -> list[str]:
     rel = path.relative_to(base).as_posix()
     page = path.read_text()
-    shell_set = {name for _, line in shell_blocks(page) for name in assigned(line)}
+    shell = [line for _, line in shell_blocks(page) if not line.lstrip().startswith("#")]
+    shell_set = {name for line in shell for name in exported(line)} & {
+        name for line in shell for name in assigned(line)
+    }
     known: set[str] = set()
     problems = []
     for number, name in code_env_reads(page):
