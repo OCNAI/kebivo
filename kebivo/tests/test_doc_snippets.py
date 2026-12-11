@@ -42,3 +42,11 @@ const url = process.env.KEBIVO_URL ?? "http://127.0.0.1:8000";
         "```\n" + code
     )
     assert CHECK(page, base=tmp_path) == []
+
+
+def test_unclosed_python_fence_is_checked(tmp_path: Path) -> None:
+    page = tmp_path / "fixture.md"
+    page.write_text('```python\ntoken = os.environ["KEBIVO_TOKEN"]\n')
+    assert CHECK(page, base=tmp_path) == [
+        "fixture.md:2: KEBIVO_TOKEN is read in code but not set in a shell block on this page"
+    ]

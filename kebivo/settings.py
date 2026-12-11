@@ -248,11 +248,11 @@ class Settings:
                 try:
                     ipaddress.ip_network(value.strip(), strict=False)
                 except ValueError:
-                    entry = str(position)
+                    problem = "invalid"
                 else:
-                    entry = f"{position} ({value.strip()!r})"
+                    problem = "a CIDR range"
                 raise SettingsError(
-                    f"TRUSTED_PROXY_IPS entry {entry} is invalid; "
+                    f"TRUSTED_PROXY_IPS entry {position} is {problem}; "
                     "use comma-separated single IP addresses, not CIDR ranges"
                 ) from None
         trusted_proxy_ips = tuple(dict.fromkeys(proxy_ips))

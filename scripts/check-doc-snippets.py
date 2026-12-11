@@ -72,7 +72,8 @@ def code_env_reads(text: str):
     lang = None
     lines: list[str] = []
     start = 0
-    for number, line in enumerate(text.splitlines(), 1):
+    # The final sentinel also checks a code fence left open at EOF.
+    for number, line in enumerate([*text.splitlines(), "```"], 1):
         fence = FENCE.match(line)
         if fence:
             if lang in PYTHON | TYPESCRIPT:
