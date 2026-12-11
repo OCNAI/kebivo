@@ -273,7 +273,7 @@ docker pull ghcr.io/ocnai/kebivo:0.5.1
 docker stop kebivo && docker rm kebivo
 docker run -d --name kebivo -p 127.0.0.1:8000:8000 \
   -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.5.1
-curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
+curl --retry 30 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
 docker exec kebivo python -m kebivo.cli version
 ```
 
