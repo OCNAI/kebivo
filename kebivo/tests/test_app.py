@@ -329,3 +329,29 @@ def test_trusted_proxy_ips_are_written_one_way() -> None:
         {"TRUSTED_PROXY_IPS": " ::ffff:10.0.0.5, 10.0.0.5, 2001:0DB8:0:0:0:0:0:1 "}
     )
     assert configured.trusted_proxy_ips == ("10.0.0.5", "2001:db8::1")
+
+
+def test_trusted_proxy_cidr_error_names_rejected_entry() -> None:
+    with pytest.raises(SettingsError) as error:
+        Settings.from_env({"TRUSTED_PROXY_IPS": "10.0.0.5, 10.0.0.0/8"})
+    assert str(error.value) == (
+        "TRUSTED_PROXY_IPS entry 2 is a CIDR range; "
+        "use comma-separated single IP addresses, not CIDR ranges"
+    )
+
+
+@pytest.mark.parametrize(
+    ("invalid", "problem"),
+    [
+        ("my-private-api-token", "invalid"),
+        ("fe80::1%my-private-api-token/64", "a CIDR range"),
+    ],
+)
+def test_invalid_proxy_entry_does_not_echo_arbitrary_value(invalid: str, problem: str) -> None:
+    with pytest.raises(SettingsError) as error:
+        Settings.from_env({"TRUSTED_PROXY_IPS": f"10.0.0.5, {invalid}"})
+    assert invalid not in str(error.value)
+    assert str(error.value) == (
+        f"TRUSTED_PROXY_IPS entry 2 is {problem}; "
+        "use comma-separated single IP addresses, not CIDR ranges"
+    )

@@ -238,16 +238,24 @@ class Settings:
                 raise SettingsError("PUBLIC_URL must be an HTTPS origin")
 
         proxy_raw = values.get("TRUSTED_PROXY_IPS", "")
-        try:
-            trusted_proxy_ips = tuple(
-                dict.fromkeys(
-                    canonical_ip(value) for value in proxy_raw.split(",") if value.strip()
-                )
-            )
-        except ValueError as exc:
-            raise SettingsError(
-                "TRUSTED_PROXY_IPS must contain comma-separated IP addresses"
-            ) from exc
+        proxy_ips = []
+        for position, value in enumerate(proxy_raw.split(","), 1):
+            if not value.strip():
+                continue
+            try:
+                proxy_ips.append(canonical_ip(value))
+            except ValueError:
+                try:
+                    ipaddress.ip_network(value.strip(), strict=False)
+                except ValueError:
+                    problem = "invalid"
+                else:
+                    problem = "a CIDR range"
+                raise SettingsError(
+                    f"TRUSTED_PROXY_IPS entry {position} is {problem}; "
+                    "use comma-separated single IP addresses, not CIDR ranges"
+                ) from None
+        trusted_proxy_ips = tuple(dict.fromkeys(proxy_ips))
 
         def positive_limit(name: str, default: int) -> int:
             try:
