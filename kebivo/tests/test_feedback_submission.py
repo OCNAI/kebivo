@@ -376,7 +376,7 @@ def test_rejected_credentials_and_rate_limit_do_not_write(tmp_path: Path) -> Non
         project_row.is_active = True
         db.commit()
     app.state.settings = replace(app.state.settings, feedback_rate_limit_per_token=1)
-    app.state.feedback_limiter = FixedWindowLimiter()
+    app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)
     assert post(client, token, GAP_EXAMPLE).status_code == 202
     accepted = counts(app)
     limited = post(client, token, GAP_EXAMPLE)

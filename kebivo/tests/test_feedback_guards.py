@@ -14,7 +14,11 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request as StarletteRequest
 
 from kebivo.app import create_app
-from kebivo.feedback_limits import check_feedback_rate_limit, record_feedback_auth_failure
+from kebivo.feedback_limits import (
+    FixedWindowLimiter,
+    check_feedback_rate_limit,
+    record_feedback_auth_failure,
+)
 from kebivo.models import ApiToken, now_utc
 from kebivo.settings import Settings
 from kebivo.tokens import authenticate_project_token, authorize_feedback, touch_project_token
@@ -188,6 +192,7 @@ def test_feedback_media_guard(tmp_path: Path, headers: dict[str, str]) -> None:
 
 def test_rate_limit_and_trusted_proxy_rule(tmp_path: Path) -> None:
     app = app_with_feedback(tmp_path, ip_limit=2, token_limit=1)
+    app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)
     scope = {
         "type": "http",
         "method": "POST",
@@ -254,7 +259,9 @@ def test_request_logs_exclude_body_authorization_and_idempotency_key(tmp_path: P
 
 
 def test_failed_auth_counts_toward_ip_limit_and_security_headers(tmp_path: Path) -> None:
-    with TestClient(app_with_feedback(tmp_path, ip_limit=2)) as client:
+    app = app_with_feedback(tmp_path, ip_limit=2)
+    app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)
+    with TestClient(app) as client:
         responses = [
             client.post(
                 "/api/v1/feedback", content=b"{}", headers={"Content-Type": "application/json"}
@@ -271,6 +278,7 @@ def test_failed_auth_counts_toward_ip_limit_and_security_headers(tmp_path: Path)
 
 def test_token_counter_limits_independently_of_ip(tmp_path: Path) -> None:
     app = app_with_feedback(tmp_path, ip_limit=10, token_limit=1)
+    app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)
     request = StarletteRequest(
         {
             "type": "http",
