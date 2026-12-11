@@ -33,3 +33,9 @@ def test_every_settings_key_is_documented() -> None:
     assert {"SECRET_KEY", "KEBIVO_SECRETS_FILE", "AUDIT_RETENTION_DAYS"} <= read
     documented = documented_keys((ROOT / "docs/self-hosting.md").read_text(encoding="utf-8"))
     assert read - documented == set()
+
+
+def test_documented_settings_are_still_read() -> None:
+    read = keys_read(ROOT / "kebivo/settings.py") | keys_read(ROOT / "kebivo/first_run.py")
+    documented = documented_keys((ROOT / "docs/self-hosting.md").read_text(encoding="utf-8"))
+    assert documented - read - {"LLM_API_KEY_*"} == {"APP_BIND_ADDRESS", "APP_PORT"}
