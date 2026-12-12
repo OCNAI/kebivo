@@ -134,10 +134,21 @@ def prepare_database(database: Path, config: Config) -> Path | None:
     known = {script.revision for script in scripts.walk_revisions()}
     # Migrate the file that was checked and backed up, whatever DATABASE_URL says.
     config.attributes["database_url"] = f"sqlite:///{database}"
+    if revision is not None and revision not in known:
+        # From a newer release. Stop before Alembic, and before a backup that would prune
+        # the copy taken before that upgrade.
+        copies = sorted(
+            path.name
+            for path in database.parent.glob(f"{BACKUP_PREFIX}*{BACKUP_SUFFIX}")
+            if path.name[len(BACKUP_PREFIX) : -len(BACKUP_SUFFIX)] in known
+        )
+        copy = copies[-1] if copies else f"{BACKUP_PREFIX}<revision>{BACKUP_SUFFIX}"
+        raise StartupError(
+            f"This database was written by a newer Kebivo (revision {revision}). "
+            f"Start that version again, or restore {database.parent / copy}. Nothing was changed."
+        )
     backup = None
-    # A revision this image does not know is from a newer release: Alembic refuses it
-    # below, and backing it up would delete the copy taken before that upgrade.
-    if revision in known and revision != head:
+    if revision is not None and revision != head:
         backup = backup_before_upgrade(database, revision, known)
         print(f"Kebivo: backed up the database before upgrading to {backup}", flush=True)
     command.upgrade(config, "head")

@@ -156,6 +156,18 @@ def submit_feedback(
         )
         db.add_all([*new_tags, event])
         db.flush()
+        db.add_all(
+            [
+                FeedbackEventTag(
+                    event_id=event.id,
+                    tag_id=tag.id,
+                    from_default=from_default,
+                    from_submission=from_submission,
+                )
+                for tag, from_default, from_submission in effective.values()
+            ]
+        )
+        db.flush()  # associate() reads the tags
         project = db.get(Project, principal.project_id)
         assert project is not None
         mode = json.loads(project.settings_json).get("deduplication", {}).get("mode", "disabled")
@@ -181,17 +193,6 @@ def submit_feedback(
             group = db.get(FeedbackGroup, group_id)
             assert group is not None
             associate(db, event, group, "exact")
-        db.add_all(
-            [
-                FeedbackEventTag(
-                    event_id=event.id,
-                    tag_id=tag.id,
-                    from_default=from_default,
-                    from_submission=from_submission,
-                )
-                for tag, from_default, from_submission in effective.values()
-            ]
-        )
         db.add(ProcessingJob(event_id=event.id, status="pending"))
         if key is not None:
             if record is None:

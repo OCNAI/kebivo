@@ -242,7 +242,7 @@ class SlackAdapter(WebhookAdapter):
                 },
             )
         public_url = config.get("public_url")
-        if public_url and message.get("group_id") and not message.get("test"):
+        if public_url and message.get("group_id"):
             blocks.append(
                 {
                     "type": "actions",

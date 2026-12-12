@@ -8,10 +8,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from kebivo.auth import AdminAuth
+from kebivo.feedback.groups import TEST_EVENT_TAG
 from kebivo.models import FeedbackEvent, FeedbackEventTag, Project, Tag, now_utc
-
-# "Send test event" adds this tag. A client can add it too, which only hides a nudge.
-TEST_EVENT_TAG = "kebivo-test"
 
 
 def is_test_event() -> ColumnElement[bool]:
