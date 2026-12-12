@@ -46,6 +46,8 @@ if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] 
   exit 2
 fi
 
+# Version strings first: a missed one fails in seconds, not after make check.
+uv run pytest -q kebivo/tests/test_mcp_registry_metadata.py
 make check
 make audit
 revision="$(git rev-parse HEAD)"
@@ -64,6 +66,18 @@ label_mcp_name="$(docker image inspect "kebivo:$version" --format '{{index .Conf
 server_json="$(python3 -c 'import json; d = json.load(open("server.json")); print(d["name"], d["version"])')"
 if [[ "$server_json" != "$label_mcp_name $version" ]]; then
   echo "server.json ($server_json) does not match the image MCP label and release version." >&2
+  exit 1
+fi
+# Same pinned trivy as the weekly vulnerability watch (one pin, kept in that workflow).
+trivy="$(sed -n 's/^  TRIVY: *//p' .github/workflows/vulnerability-watch.yml)"
+if [[ -z "$trivy" ]]; then
+  echo 'No TRIVY image pin in .github/workflows/vulnerability-watch.yml.' >&2
+  exit 1
+fi
+if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$trivy" image --quiet \
+  --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --image-src docker \
+  "kebivo:$version"; then
+  echo 'Fixable HIGH or CRITICAL vulnerabilities in the image; see docs/releasing.md.' >&2
   exit 1
 fi
 bash scripts/first-run-check.sh "kebivo:$version"

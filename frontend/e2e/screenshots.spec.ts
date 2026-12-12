@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, setLlmScenario, signIn } from './helpers';
@@ -168,6 +168,9 @@ test('07 deliveries with an opened failed delivery', async () => {
 test('08 settings', async () => {
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Data retention' })).toBeVisible();
+  // Screenshots are taken after the release bump, so Settings must show the pyproject version.
+  const version = readFileSync(path.resolve(process.cwd(), '../pyproject.toml'), 'utf8').match(/^version = "(.+)"$/m)?.[1];
+  await expect(page.locator('dt', { hasText: 'Version' }).locator('xpath=following-sibling::dd')).toHaveText(version ?? 'missing');
   await shot('08-settings.png');
 });
 

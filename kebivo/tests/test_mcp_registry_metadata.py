@@ -32,6 +32,19 @@ def test_versions_match_pyproject() -> None:
     assert SERVER["websiteUrl"] == "https://kebivo.com"
 
 
+def test_sdk_frontend_and_example_versions_match_pyproject() -> None:
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    sdk_python = tomllib.loads((ROOT / "sdk/python/pyproject.toml").read_text())["project"]
+    assert sdk_python["version"] == version, "sdk/python/pyproject.toml"
+    for path in ("sdk/typescript/package.json", "frontend/package.json"):
+        assert json.loads((ROOT / path).read_text())["version"] == version, path
+    lock = json.loads((ROOT / "frontend/package-lock.json").read_text())
+    assert lock["version"] == version, "frontend/package-lock.json"
+    assert lock["packages"][""]["version"] == version, "frontend/package-lock.json packages['']"
+    langchain = (ROOT / "examples/frameworks/langchain/README.md").read_text()
+    assert re.findall(r"run `ghcr\.io/ocnai/kebivo:([0-9.]+)`", langchain) == [version]
+
+
 def test_package_runs_the_documented_container() -> None:
     (package,) = SERVER["packages"]
     assert package.get("environmentVariables", []) == []
