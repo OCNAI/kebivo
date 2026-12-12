@@ -217,7 +217,7 @@ To move a one-command install to managed keys, copy its existing key file before
 docker stop kebivo
 docker rm kebivo
 docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data \
-  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.5.1
+  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.6.0
 ```
 
 After verifying the restart and a database-only backup, keep `kebivo.env` in your managed secret storage. To make a whole-volume copy independent of the keys, remove `/data/kebivo-secrets.env` from the volume only after confirming the env file supplies **both** keys on restart. If an environment key is omitted, the remaining file key is still used. If the environment sets a key to a different value from the one in `/data/kebivo-secrets.env`, the container refuses to start and names the variable. To change a key on purpose, delete that line from the file first.
@@ -272,13 +272,13 @@ docker exec kebivo python -m scripts.sqlite_maintenance backup > "$backup_file"
 docker cp kebivo:/data/kebivo-secrets.env ./kebivo.env && chmod 600 ./kebivo.env
 ```
 
-After the backup succeeds, replace `0.5.1` below with the release tag you are upgrading to (shown here for a 0.5.0 install), then pull and start that image with the same named volume:
+After the backup succeeds, replace `0.6.0` below with the release tag you are upgrading to (shown here for a 0.5.1 install), then pull and start that image with the same named volume:
 
 ```sh
-docker pull ghcr.io/ocnai/kebivo:0.5.1
+docker pull ghcr.io/ocnai/kebivo:0.6.0
 docker stop kebivo && docker rm kebivo
 docker run -d --name kebivo -p 127.0.0.1:8000:8000 \
-  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.5.1
+  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.0
 curl --retry 30 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
 docker exec kebivo python -m kebivo.cli version
 ```
