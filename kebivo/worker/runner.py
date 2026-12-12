@@ -27,7 +27,7 @@ from kebivo.dedup.semantic import (
 from kebivo.destinations.base import ERRORS, REGISTRY, DeliveryResult, failure
 from kebivo.destinations.payload import payload_v1
 from kebivo.destinations.validation import ConfigError, validate_config
-from kebivo.feedback.groups import associate
+from kebivo.feedback.groups import TEST_EVENT_TAG, associate
 from kebivo.llm.adapter import EmbedResult, LlmResult, complete, embed
 from kebivo.models import (
     DedupEvaluation,
@@ -1119,6 +1119,9 @@ class Worker:
             previously_delivered = delivered_destinations(db, member.group_id, event.id)
             if has_unrouted_earlier_member(db, member.group_id, member):
                 previously_delivered.update(destination.id for destination in destinations)
+            if TEST_EVENT_TAG in tags:
+                # "Send test event" checks delivery, so a repeat is never suppressed.
+                previously_delivered = set()
             decision = evaluate(
                 event.event_type,
                 tags,
@@ -1274,7 +1277,8 @@ class Worker:
             occurrence_count=group.occurrence_count,
             conversation_id=event.conversation_id,
             source_event_id=event.source_event_id,
-            reopened=member.triggered_reopen,
+            reopened=member.triggered_reopen and TEST_EVENT_TAG not in tag_names,
+            test=TEST_EVENT_TAG in tag_names,
         )
 
     async def _deliver(self, identifier: str, trigger: Literal["auto", "manual"] = "auto") -> None:

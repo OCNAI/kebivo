@@ -29,7 +29,7 @@ curl -fsS http://127.0.0.1:8000/health/ready
 docker compose exec app python -m kebivo.cli bootstrap --email admin@example.org
 ```
 
-`--wait` (Docker Compose v2.1.1 or later) returns once the healthcheck passes, after migrations finish. Readiness returns `"status":"ok"` with `"database":"ok","search":"ok","worker":"ok"` once migrations are done. The last command prompts for the administrator password. Then open <http://127.0.0.1:8000/> and sign in. The [README quickstart](../README.md#quickstart) continues from here to the first feedback event.
+`--wait` (Docker Compose v2.1.1 or later) returns once the healthcheck passes, after migrations finish. Readiness returns `"status":"ok"` with `"database":"ok","search":"ok","worker":"ok"` once migrations are done. The last command prompts for the administrator password; for a `docker run` install, use `docker exec -it kebivo python -m kebivo.cli bootstrap --email admin@example.org`. Then open <http://127.0.0.1:8000/> and sign in. The [README quickstart](../README.md#quickstart) continues from here to the first feedback event.
 
 Compose runs only the `app` service. It builds the image `kebivo:local`, stores SQLite at `/data/app.sqlite3` in the named volume `app-data`, publishes the port on `127.0.0.1` only, probes `/health/ready` every 2 seconds for the first minute and every 30 seconds after that, and restarts the container unless you stop it. The image has the same readiness healthcheck for plain `docker run`; Compose keeps its explicit check so the service uses these settings even with an image override. `docker ps` shows `(healthy)` after the first successful probe, usually within a few seconds of migrations finishing. The fast start-up probing needs Docker Engine 25 or newer; older engines ignore it and wait for the 30-second interval. The container runs as an unprivileged user (UID 10001).
 
@@ -132,6 +132,8 @@ There is exactly one administrator and no public signup. Create it from a truste
 
 ```sh
 docker compose exec app python -m kebivo.cli bootstrap --email admin@example.org
+# Started with docker run? Use the container name and -it, so the prompt has a terminal:
+docker exec -it kebivo python -m kebivo.cli bootstrap --email admin@example.org
 ```
 
 Sessions last eight hours with a 30-minute idle timeout, use an `HttpOnly`, `SameSite=Lax` cookie (Secure over HTTPS), and store only a digest of the session token. Cookie-authenticated writes need the configured `Origin` and the session's `X-CSRF-Token`.
@@ -149,7 +151,11 @@ To reset a lost password, or to get back in while failed attempts keep your addr
 
 ```sh
 docker compose exec app python -m kebivo.cli reset-password --email admin@example.org
+# Started with docker run:
+docker exec -it kebivo python -m kebivo.cli reset-password --email admin@example.org
 ```
+
+Without `-it` the command stops with "Run with docker exec -it (needs a terminal), or use --password-stdin".
 
 ## Reverse proxy and TLS
 
@@ -252,7 +258,7 @@ Restore the matching `.env` before `docker compose up -d app`. For a one-command
 
 Migrations are versioned and run automatically before the server starts. All pending migrations run in one transaction: if one fails, startup stops and the database stays at its previous version, so the previous image still starts on it.
 
-Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest automatic copy, logs its path in one line, and does not migrate if the copy fails. Allow about twice the database size in free space while it backs up; a start removes temporary backup files left by an interrupted backup. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2).
+Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest automatic copy, logs its path in one line, and does not migrate if the copy fails. Allow about twice the database size in free space while it backs up; a start removes temporary backup files left by an interrupted backup. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2). It holds everything the database held at that moment, and retention and deletes don't touch it: delete `/data/pre-upgrade-*.sqlite3` once the new version works.
 
 Only one Kebivo can use a data volume at a time. The container holds a lock on `/data/.kebivo.lock` while it runs; a second container on the same volume exits with `Another Kebivo is already using /data; stop it first`, and the first keeps serving. Stop the old container before starting the new one.
 
@@ -341,7 +347,7 @@ The container exits and the log ends with a line that names the problem. For exa
 - `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
 - `Cannot write to /data as uid 10001. Fix: …`: see [Data directory not writable](#data-directory-not-writable).
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
-- `Can't locate revision identified by '…'`: the database was migrated by a newer Kebivo release. Start that release or restore a compatible backup.
+- `This database was written by a newer Kebivo (revision …)`: you started an older image on a database a newer release migrated. Start that release again (best, since it keeps everything), or restore the `/data/pre-upgrade-*.sqlite3` copy the message names, which loses anything written since that upgrade. Without a copy it says to restore a backup. Startup changed nothing.
 - `Permission denied: '/data/.kebivo.lock'`: Kebivo cannot open the instance lock on the data volume, usually because files in it belong to another user such as root. Give uid 10001 ownership of the volume and its files, for example `sudo chown -R 10001:10001 <host directory>`, and start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
 

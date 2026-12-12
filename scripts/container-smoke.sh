@@ -80,6 +80,15 @@ PY
 printf 'smoke-admin-password-123\nsmoke-admin-password-123\n' | \
   "${compose[@]}" exec -T app python -m kebivo.cli bootstrap \
     --email smoke-admin@example.invalid --password-stdin
+# Without a terminal, the prompt exits with one line; --password-stdin works without one.
+if no_tty="$("${compose[@]}" exec -T app python -m kebivo.cli reset-password \
+  --email smoke-admin@example.invalid </dev/null 2>&1)"; then
+  echo "reset-password without a terminal should fail" >&2; exit 1
+fi
+[ "$no_tty" = "Run with docker exec -it (needs a terminal), or use --password-stdin" ] || { echo "$no_tty" >&2; exit 1; }
+printf 'smoke-admin-password-123\nsmoke-admin-password-123\n' | \
+  "${compose[@]}" exec -T app python -m kebivo.cli reset-password \
+    --email smoke-admin@example.invalid --password-stdin
 cookie_jar="$(mktemp)"
 trap 'rm -f "$cookie_jar"; cleanup' EXIT
 login_body="$(curl --fail --silent --show-error -c "$cookie_jar" \

@@ -76,6 +76,28 @@ def test_bootstrap_stdin_keeps_password_minimum(
     assert "GetPassWarning" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["bootstrap", "reset-password"])
+def test_password_prompt_without_terminal_exits_with_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    database_url = f"sqlite:///{tmp_path / 'no-tty.db'}"
+    engine = make_engine(database_url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr("sys.argv", ["kebivo-admin", command, "--email", "admin@example.org"])
+    monkeypatch.setattr("sys.stdin", StringIO(""))
+    with pytest.raises(SystemExit) as caught:
+        main()
+    assert (
+        str(caught.value) == "Run with docker exec -it (needs a terminal), or use --password-stdin"
+    )
+    assert capsys.readouterr().err == ""
+
+
 def test_project_create_cli_issues_token_and_rejects_duplicate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

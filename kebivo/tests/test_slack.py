@@ -139,6 +139,15 @@ def test_slack_block_kit_and_checked_sender(monkeypatch: Any) -> None:
     assert reopened["blocks"][1:] == body["blocks"]
     message["reopened"] = False
 
+    message["test"] = True
+    assert asyncio.run(send_destination(destination, message, settings)).outcome == "success"
+    assert sent[-1][2]["blocks"][2]["elements"][0]["text"]["text"] == "View group"
+    synthetic = make_test_payload()
+    assert synthetic["group_id"] is None and synthetic["test"] is True
+    assert asyncio.run(send_destination(destination, synthetic, settings)).outcome == "success"
+    assert all(block["type"] != "actions" for block in sent[-1][2]["blocks"])
+    message["test"] = False
+
     no_link = Settings("Kebivo", "test", None, ":memory:")
     assert asyncio.run(send_destination(destination, message, no_link)).outcome == "success"
     assert len(sent[-1][2]["blocks"]) == 2
