@@ -397,7 +397,7 @@ def test_dry_run_and_settings_disclose_no_secret(tmp_path: Path) -> None:
     assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
     assert client.get("/api/v1/admin/settings").status_code == 200
     payload = client.get("/api/v1/admin/settings").json()
-    assert payload["version"] == "0.5.1"
+    assert payload["version"] == "0.6.0"
     assert payload["retention"]["feedback_days"] == 180
     assert payload["operations"]["proxy_warning"] == PROXY_WARNING
     app.state.settings = replace(app.state.settings, trusted_proxy_ips=("172.17.0.1",))
@@ -646,7 +646,7 @@ def test_cli_version_reads_project_version(
 ) -> None:
     monkeypatch.setattr("sys.argv", ["kebivo.cli", "version"])
     cli_main()
-    assert capsys.readouterr().out.strip() == "0.5.1"
+    assert capsys.readouterr().out.strip() == "0.6.0"
 
 
 def test_orphan_event_is_skipped_without_stopping_the_run(tmp_path: Path) -> None:
