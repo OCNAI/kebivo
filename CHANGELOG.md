@@ -49,7 +49,7 @@ See whether your bot is still reporting, and catch the misses your model answers
 - Retention now deletes weekly digest deliveries that were delivered or failed more than `DELIVERY_LOG_RETENTION_DAYS` ago, with their attempts. Each destination keeps its latest digest delivery. Other deliveries still lose only their attempt details and keep their status and attempt count.
 - **Send test event** now tags the test report `shipping` as well as `kebivo-test`, so a routing rule on the `shipping` tag also fires for test events.
 
-- Source builds and forks now use current major versions of SQLAlchemy, Alembic, Uvicorn, FastAPI and Starlette. Recreate your Python environment from `uv.lock` when updating a source install. The published image includes these dependencies.
+- Source builds and forks now use updated SQLAlchemy 2.1, Alembic 1.20, Uvicorn 0.55, FastAPI 0.165 and Starlette 1.10. Recreate your Python environment from `uv.lock` when updating a source install. The published image includes these dependencies.
 - Signed-in pages now appear if the sample-data check stalls; that check stops after 8 seconds.
 - Relative times no longer show a future duration when the browser clock is behind the server.
 
