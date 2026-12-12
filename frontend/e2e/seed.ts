@@ -87,7 +87,9 @@ export async function seed(baseURL: string): Promise<Seeded> {
   await send(supportToken, 'Which browser versions are supported?', ['it']);
 
   // HR Helpdesk: one question that the local model reports as the same issue (a semantic match).
-  await send(hrToken, 'How many vacation days do I get each year?', ['leave'], 3);
+  // The first report, which becomes the group title, carries trace IDs so the group page shows them.
+  await submitGap(bare, hrToken, 'How many vacation days do I get each year?', ['leave'], { conversation_id: 'conv_hr_vacation_42', source_event_id: 'msg_9001' });
+  await send(hrToken, 'How many vacation days do I get each year?', ['leave'], 2);
   await setLlmScenario(bare, 'valid');
   await send(hrToken, 'What is my annual leave allowance?', ['leave']);
   await setLlmScenario(bare, 'no_match');
@@ -133,7 +135,7 @@ export async function seed(baseURL: string): Promise<Seeded> {
   const shipping = byQuestion('How do I change my shipping address');
   await admin.call('PATCH', `/admin/groups/${shipping.id}`, { status: 'resolved' });
   await admin.call('POST', `/admin/groups/${shipping.id}/notes`, { body: 'Added address changes to the account FAQ.', resolution: true });
-  await send(supportToken, 'How do I change my shipping address?', []);
+  await submitGap(bare, supportToken, 'How do I change my shipping address?', [], { previous_answer: 'You can update the address from Account settings before the order ships.' });
   await expect.poll(async () => (await admin.call<{ reopened: unknown }>('GET', `/admin/groups/${shipping.id}`)).reopened !== null, { timeout: 60_000, message: 'reopen after resolve' }).toBe(true);
   await admin.call('PATCH', `/admin/groups/${byQuestion('Can I get an invoice').id}`, { status: 'resolved' });
   await admin.call('PATCH', `/admin/groups/${byQuestion('Which browser versions').id}`, { status: 'dismissed' });

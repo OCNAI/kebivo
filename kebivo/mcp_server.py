@@ -25,6 +25,7 @@ from kebivo.feedback.ingest import (
     NotAuthorized,
     RateLimited,
     StorageBusy,
+    StorageFull,
     ingest,
 )
 from kebivo.feedback.service import IdempotencyConflict
@@ -403,6 +404,8 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
             return _result(
                 {"error": {"code": "storage_busy", "retry_after_seconds": 1}}, error=True
             )
+        except StorageFull:
+            return _result({"error": {"code": "storage_full"}}, error=True)
         except Exception as exc:
             logging.getLogger("kebivo.mcp").error("mcp_tool_failed: %s", type(exc).__name__)
             return _result(

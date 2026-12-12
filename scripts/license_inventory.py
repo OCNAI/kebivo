@@ -139,14 +139,14 @@ def normalize(expression: str) -> str:
     return ALIASES.get(expression.strip(), expression.strip())
 
 
-def npm_packages() -> list[tuple[str, str, str]]:
+def npm_packages() -> list[tuple[str, str]]:
     lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text())
     rows = []
     for path, entry in lock["packages"].items():
         if not path or entry.get("dev") or entry.get("devOptional"):
             continue
         name = path.rsplit("node_modules/", 1)[-1]
-        rows.append((name, entry.get("version", "?"), normalize(entry.get("license", "UNKNOWN"))))
+        rows.append((name, normalize(entry.get("license", "UNKNOWN"))))
     return sorted(rows)
 
 
@@ -163,9 +163,9 @@ def verdict(expression: str) -> str:
 
 
 def render() -> str:
-    python_rows = [(n, v, python_license(n)) for n, v in sorted(python_closure().items())]
+    python_rows = [(n, python_license(n)) for n in sorted(python_closure())]
     npm_rows = npm_packages()
-    flagged = [row for row in python_rows + npm_rows if verdict(row[2]) != "Compatible"]
+    flagged = [row for row in python_rows + npm_rows if verdict(row[1]) != "Compatible"]
     lines = [
         "# Third-party licenses",
         "",
@@ -188,23 +188,23 @@ def render() -> str:
         "",
         f"## Python runtime packages ({len(python_rows)})",
         "",
-        "| Package | Version | License | Apache-2.0 |",
-        "| --- | --- | --- | --- |",
+        "| Package | License | Apache-2.0 |",
+        "| --- | --- | --- |",
     ]
-    lines += [f"| {n} | {v} | {lic} | {verdict(lic)} |" for n, v, lic in python_rows]
+    lines += [f"| {n} | {lic} | {verdict(lic)} |" for n, lic in python_rows]
     lines += [
         "",
         f"## npm packages in the admin UI bundle ({len(npm_rows)})",
         "",
-        "| Package | Version | License | Apache-2.0 |",
-        "| --- | --- | --- | --- |",
+        "| Package | License | Apache-2.0 |",
+        "| --- | --- | --- |",
     ]
-    lines += [f"| {n} | {v} | {lic} | {verdict(lic)} |" for n, v, lic in npm_rows]
+    lines += [f"| {n} | {lic} | {verdict(lic)} |" for n, lic in npm_rows]
     if flagged:
         lines += ["", "## Review notes", ""]
-        for name, version, lic in flagged:
+        for name, lic in flagged:
             note = REVIEW_NOTES.get(lic, "No compatibility rule; review before publication.")
-            lines.append(f"- **{name} {version}** ({lic}): {note}")
+            lines.append(f"- **{name}** ({lic}): {note}")
     lines += [
         "",
         "## Other shipped components",

@@ -1,7 +1,12 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { signIn, submitGap } from './helpers';
 import { loginApi, seed } from './seed';
+
+const ARTIFACTS = path.resolve(process.cwd(), '../artifacts/group-detail');
+mkdirSync(ARTIFACTS, { recursive: true });
 
 async function allowInlineStylesForContrastCheck(target: Page) {
   await target.route('**/*', async route => {
@@ -89,9 +94,69 @@ test('setup, inbox, and group detail have no serious or critical axe violations'
   await check(page, 'inbox filtered empty');
 
   await page.goto(`/inbox/groups/${data.hrGroupId}`);
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await check(page, 'group detail');
+  // Phone order: Status, then Reports, then notes and tags. Desktop keeps Triage beside Reports.
+  const top = async (name: string) => (await page.getByRole('heading', { name, exact: true }).boundingBox())!;
+  expect((await top('Reports')).x, 'desktop reports left of triage').toBeLessThan((await top('Triage')).x);
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await expect(page.getByText('user_reference', { exact: false })).toHaveCount(0);
+  const occurrencesList = page.locator('[aria-labelledby="occurrences-title"] article');
+  await expect(occurrencesList).toHaveCount(2);
+  await expect(occurrencesList.filter({ has: page.locator('.trace-id') })).toHaveCount(1);
+  await expect(occurrencesList.filter({ hasNot: page.locator('.trace-id') })).toHaveCount(1);
+  await expect(page.locator('.trace-id code')).toContainText(['conv_hr_vacation_42', 'msg_9001']);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy conversation id conv_hr_vacation_42' }).click();
+  await expect(page.getByRole('status')).toContainText('Conversation ID copied.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [triage, occurrences, notes] = [await top('Triage'), await top('Reports'), await top('Administrator notes')];
+  expect(triage.y, 'phone: status before reports').toBeLessThan(occurrences.y);
+  expect(occurrences.y, 'phone: reports before notes').toBeLessThan(notes.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth), 'group page has no sideways scroll at 390px').toBeLessThanOrEqual(390);
+  await check(page, 'group detail at 390px');
   process.stdout.write(`AXE_RESULTS ${JSON.stringify(axeResults)}\n`);
+});
+
+test('long answers come first, are clamped and open with the keyboard', async ({ browser, baseURL }) => {
+  const { admin, api } = await loginApi(baseURL!);
+  const project = await admin.call<{ id: string }>('POST', '/projects', { name: 'Long answers', slug: `long-answers-${Date.now()}` });
+  const token = (await admin.call<{ token: string }>('POST', `/projects/${project.id}/tokens`, { name: 'Long answers token' })).token;
+  const answer = 'You can return most items within 30 days. Keep the receipt and the original packaging, and start from your order page.\n'.repeat(12);
+  const context = 'The customer bought two items in different orders and wants to send back only one of them.\n'.repeat(12);
+  for (let i = 0; i < 14; i += 1)
+    await submitGap(api, token, 'Can I return one item from an order?', ['returns'], { previous_answer: answer, context, conversation_id: `conv-${i}`, source_event_id: `msg-${i}` });
+  const group = (await admin.call<{ items: { id: string }[] }>('GET', `/admin/groups?project_id=${project.id}`)).items[0];
+  const browserContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await browserContext.newPage();
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  // The first report creates the group, so 14 reports show as "created" plus 13 added.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+    await page.goto(`/inbox/groups/${group.id}`);
+    await expect(page.getByText('13 reports were added')).toBeVisible();
+    const text = page.locator('.clamped-text').first();
+    const closed = (await text.boundingBox())!.height;
+    expect(closed).toBeLessThan(220);
+    await page.screenshot({ path: path.join(ARTIFACTS, `group-long-${width}.png`), fullPage: true });
+    const toggle = page.getByRole('button', { name: 'Show full answer' }).first();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    const less = page.getByRole('button', { name: 'Show less' }).first();
+    await expect(less).toHaveAttribute('aria-expanded', 'true');
+    await expect(less).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `no sideways scroll at ${width}px`).toBeLessThanOrEqual(width);
+    expect((await new AxeBuilder({ page }).analyze()).violations.filter(({ impact }) => impact === 'serious' || impact === 'critical'), `long answers at ${width}px`).toEqual([]);
+  }
+  // Triage and Administrator notes read as one card on desktop: no gap between the two panels.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const triage = (await page.locator('.group-detail-triage > .panel').boundingBox())!;
+  const notes = (await page.locator('.group-detail-curation > .panel').boundingBox())!;
+  expect(Math.abs(triage.y + triage.height - notes.y)).toBeLessThan(1);
+  await browserContext.close();
+  await api.dispose();
 });
 
 test('project-filter deep link opens More filters and Clear filters closes it', async ({ page, baseURL }) => {

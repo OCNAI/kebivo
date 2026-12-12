@@ -29,7 +29,11 @@ Create a token in the admin UI (open a project, then **Project tokens**) or with
 
 Tokens can have an expiry date and can be revoked at any time. A token stops working when it expires or is revoked, or when its project is disabled or archived. Project tokens cannot call admin APIs, and an admin session cannot submit arbitrary feedback through `POST /api/v1/feedback`. Keep tokens in a secret store or environment variable, never in source code or client-side JavaScript.
 
-An administrator can send a sample gap with `POST /api/v1/projects/{project_id}/test-event` using the session cookie, an allowed `Origin`, and `X-CSRF-Token`. Project bearer tokens receive 401. The request has no body; a successful response is `202` with `event_id` and `group_id`. Its question is `Kebivo test event: How do I reset my corporate VPN?`; it adds the `kebivo-test` tag and follows the same ingestion, grouping, routing and delivery path as a REST report. Each administrator can send 10 test events per minute; excess requests return 429 with `Retry-After`. Storage contention returns `503 storage_busy` with `Retry-After: 1`. Test events have no idempotency key, so retrying after an uncertain network result can create another event. Archived or disabled projects return 409.
+An administrator can send a sample gap with `POST /api/v1/projects/{project_id}/test-event` using the session cookie, an allowed `Origin`, and `X-CSRF-Token`. Project bearer tokens receive 401. The request has no body; a successful response is `202` with `event_id` and `group_id`. Its question is `Kebivo test event: Do you ship to Mexico?`; it adds the `kebivo-test` and `shipping` tags and follows the same ingestion, grouping, routing and delivery path as a REST report. Each administrator can send 10 test events per minute; excess requests return 429 with `Retry-After`. Storage contention returns `503 storage_busy` with `Retry-After: 1`. Test events have no idempotency key, so retrying after an uncertain network result can create another event. Archived or disabled projects return 409.
+
+`GET /api/v1/projects/{project_id}/first-report` tells an administrator whether the project has received a real report. It needs the admin session; project bearer tokens receive 401. It returns `count` and `latest` (`received_at`, `token_name`, `group_id`, or `null` when there are none). Events tagged `kebivo-test` are not counted.
+
+Project responses include `last_real_report_at`, when the project last received a report that was not a test event, or `null` if it never has. It is always `null` for sample projects. The dashboard shows it as **Last real report 9 days ago**, so a quiet inbox caused by a revoked token or a changed `KEBIVO_URL` is easier to spot. The token table shows each token's expiry and a warning chip in its last 7 days.
 
 ## Request
 
@@ -52,7 +56,7 @@ The body must be a JSON object sent as `application/json`. Unknown fields are re
 | `previous_answer` | Both | Up to 10,000 characters: what the assistant answered. |
 | `context` | Both | Up to 4,000 characters of relevant context. |
 | `agent_id` | Both | Up to 128 characters, identifies the reporting assistant. |
-| `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. |
+| `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. From 0.6.0, `conversation_id` and `source_event_id` are sent unchanged to [webhook receivers](destinations.md#webhook-payload-and-verification), so check what you put in them: no phone numbers, email addresses or other personal identifiers. There is no setting to leave them out. `user_reference` is never sent. |
 | `tags` | Both | Up to 20 strings, each 1–64 characters after normalization. Normalized, deduplicated and combined with the project's default tags. Tags drive [routing](routing.md). |
 | `metadata` | Both | JSON object, at most 8,192 bytes serialized and 8 levels deep. |
 
@@ -91,17 +95,73 @@ The `request_id` is also in the `X-Request-ID` response header; include it when 
 | Status | `code` | Meaning | Retry? |
 | --- | --- | --- | --- |
 | 400 | `bad_request`, `invalid_idempotency_key` | Malformed JSON, a body that is not an object, or an invalid `Idempotency-Key`. | No. Fix the request. |
+| 400 | `invalid_cursor` | A [gap read](#read-open-gaps) `cursor` that does not match the query. | No. Start again without `cursor`, keeping the same `status` and `sort`. |
 | 401 | `unauthorized` | Token missing, invalid, expired or revoked, or the project is disabled or archived. | No. Fix the token. |
 | 403 | `scope_required`, `corrections_disabled` | The token lacks the scope named in `details.required_scope`, or the project does not accept corrections. | No. For a missing scope, create a new token with that scope on the Projects page. |
-| 409 | `idempotency_conflict` | The key was used for different content. | No. Use a new key for a new report. |
+| 409 | `idempotency_conflict` | The key was used for different content. | No. Send a new key, or leave the header off. |
 | 413 | `payload_too_large` | The body exceeds 131,072 bytes. | No. Shorten it. |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. | No. |
 | 422 | `validation_error` | A field is missing, unknown, too long or has the wrong type. `details.fields` lists each problem. | No. |
 | 429 | `rate_limited` | Too many requests. | Yes, after `Retry-After` seconds. |
 | 503 | `storage_busy` | SQLite could not acquire a writer lock or pooled connection within the bounded wait. No acceptance is reported. | Yes, after `Retry-After` seconds with the same key. |
+| 507 | `storage_full` | The `/data` volume is full, so nothing was stored. Earlier reports are intact. | Yes, with the same key, once the operator frees space. |
 | 5xx | `internal_error` or a proxy error | Server or proxy failure. | Yes, with backoff and the same key. |
 
 Network errors and timeouts are also safe to retry with the same idempotency key.
+
+### Project API errors
+
+The admin project endpoints under `/api/v1/projects` use the same envelope. Besides the codes above, they return:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 400 | `invalid_cursor` | The project list `cursor` is not one Kebivo issued. | Start again without `cursor`. |
+| 404 | `project_not_found` | No project has this ID. `details.hint` says how to find one. | List projects with `GET /api/v1/projects` and use an `id` from there. |
+| 409 | `project_archived` | The project is archived, so its tags cannot be edited. | Restore it with `POST /api/v1/projects/{project_id}/restore`. |
+| 409 | `project_inactive` | Test events need an active project that is not archived. | Enable or restore the project first. |
+| 409 | `slug_conflict` | Another project already uses this slug. | Choose another slug. |
+| 409, 422 | `sample_project` | Sample projects cannot send test events (409) or use semantic deduplication (422). | Use a real project. |
+| 422 | `invalid_tag` | A default tag is invalid; the message names it as `tags[<index>]`. | Fix that tag. |
+| 422 | `invalid_destination` | `fallback_destination_id` is not an existing destination. | Use a destination ID from the Destinations page. |
+| 422 | `invalid_provider` | The semantic deduplication provider is missing, disabled or cannot embed. | Pick an enabled provider that supports embeddings. |
+
+### Admin API errors
+
+The other signed-in admin endpoints under `/api/v1` (the ones the dashboard uses) use the same envelope and can also return:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 404 | `destination_not_found` | No destination has this ID. | List destinations with `GET /api/v1/destinations` and use an `id` from there. |
+| 404 | `rule_not_found` | No routing rule with this ID belongs to the project. | List rules with `GET /api/v1/projects/{project_id}/routing-rules` and use an `id` from there. |
+| 409 | `destination_name_conflict` | Another destination already uses this name. | Choose another name. |
+| 409 | `destination_in_use` | A routing rule or project fallback points at this destination, or it has delivery history. | Disable it instead, or move those rules and projects to another destination if it has never delivered. |
+| 409 | `secret_unavailable`, `secrets_unavailable` | A stored destination (`secret_unavailable`) or LLM provider (`secrets_unavailable`) secret cannot be decrypted with the current `ENCRYPTION_KEY`. | Restore the matching key (see [Rotate credentials](self-hosting.md#rotate-credentials)) or enter the secret again. |
+| 409 | `sample_destination` | `POST /api/v1/destinations/{destination_id}/test` cannot send a test event for a sample destination. | Test a real destination. |
+| 409 | `sample_data_conflict` | `POST /api/v1/admin/sample-data` cannot load sample data when it is already loaded or real feedback exists. | Remove the sample data first with `DELETE /api/v1/admin/sample-data`. Sample data cannot be loaded once real feedback has arrived. |
+| 409 | `rule_limit` | The project already has 100 routing rules. | Delete a rule first. |
+| 409 | `provider_name_conflict` | Another LLM provider already uses this name. | Choose another name. |
+| 409 | `provider_in_use` | A project uses this LLM provider for semantic deduplication. | Switch that project to another provider, then delete it. |
+| 409 | `feedback_busy` | The worker is processing this feedback right now. | Retry in a few seconds. |
+| 409 | `not_resolved` | A resolution note needs a resolved group. | Resolve the group first. |
+| 422 | `signing_not_enabled` | The destination is not a webhook with signing turned on, so it has no signing secret to rotate. | Turn on signing first. |
+| 422 | `system_destination_immutable` | The built-in inbox can only be enabled or disabled, not edited or deleted. | Change only `enabled`. |
+| 422 | `merge_incompatible` | The source groups are missing, repeated, include the target, or belong to another project or event type. | Merge only groups of the same project and event type. |
+| 422 | `split_all_members` | A split would move every member out of the group. | Leave at least one member in the group. |
+| 422 | `note_limit` | The group, or the merged group, would exceed 500 notes. | Delete notes first. |
+| 422 | `tag_limit`, `tag_edit_limit` | An event would exceed 30 tags, or the group is too large for one tag edit. | Remove tags first, or split the group and edit the parts. |
+| 503 | `llm_busy` | All LLM slots are in use, so the provider test could not start. | Retry in a few seconds. |
+
+### Generic error codes
+
+Any `/api/v1` endpoint returns one of these codes when no more specific code applies:
+
+| Status | `code` | Meaning | Next step |
+| --- | --- | --- | --- |
+| 403 | `forbidden` | A signed-in admin request that changes data was sent without the dashboard's `Origin` or a valid `X-CSRF-Token`, or a setup link is invalid or expired. | Send both headers from the signed-in session, or ask for a new setup link. |
+| 404 | `not_found` | No API endpoint has this path, or the item it names (for example a token or destination) does not exist. | Check the path, including the `/api/v1` prefix, and the ID. |
+| 405 | `http_405` | The path exists but not for this method, for example `GET /api/v1/feedback`. | Use the method shown in this guide. |
+| 409 | `conflict` | The request conflicts with the current state, for example creating a token for a sample project. | Read `message` and change the request. |
+| Other | `http_<status>`, for example `http_503` | A status without its own code. `http_503` means a token could not be issued. | Retry a 503. For other statuses, read `message`. |
 
 ## Retries and rate limits
 
@@ -168,9 +228,28 @@ The questions are text your end users typed, and can include names, email addres
 - Keep it in a secret store and out of public CI logs.
 - Revoke it as soon as it is no longer needed. Revocation takes effect on the next request.
 
+Both SDKs wrap this endpoint as `list_open_gaps()`, with the same `status`, `sort`, `limit` and `cursor` parameters. Each call returns one page; pass `next_cursor` back as `cursor` with the same filters until it is `null`:
+
+```python
+import os
+from kebivo_client import Kebivo
+
+reader = Kebivo(os.environ["KEBIVO_URL"], os.environ["KEBIVO_READ_TOKEN"])
+cursor = None
+while True:
+    page = reader.list_open_gaps(sort="occurrences", limit=50, cursor=cursor)
+    for gap in page["items"]:
+        print(gap["occurrence_count"], gap["question"])
+    cursor = page["next_cursor"]
+    if cursor is None:
+        break
+```
+
+A token without `gaps:read` raises `KebivoHTTPError` with `status_code` 403 and `code` `scope_required`. From 0.5.1 its `message` names the missing scope and `details.required_scope` is `gaps:read`.
+
 ## Python SDK
 
-The [standalone Python SDK](../sdk/python/README.md) provides `Kebivo(url, token, timeout=10)`, `report_gap(...)`, and `submit_correction(...)`. It creates and reuses an idempotency key across retries, handles `Retry-After`, and raises typed errors. Install it directly from GitHub; it is not published to PyPI.
+The [standalone Python SDK](../sdk/python/README.md) provides `Kebivo(url, token, timeout=10)`, `report_gap(...)`, `submit_correction(...)` and `list_open_gaps(...)`. It creates and reuses an idempotency key across retries, handles `Retry-After`, and raises typed errors. Install it directly from GitHub; it is not published to PyPI.
 
 ### LangChain and LangGraph
 
@@ -180,7 +259,7 @@ Install the `kebivo-client[langchain]` extra with its optional callback dependen
 pip install './sdk/python[langchain]'
 ```
 
-Attach the handler to a LangChain retriever. An empty document list reports the retriever query as a knowledge gap. A nonempty result does not report. Reports use a bounded background queue and one worker, so Kebivo retries never delay retrieval. A full queue drops reports with a warning, and delivery errors are logged rather than raised. Call `handler.flush(timeout=1)` before shutdown to wait for accepted reports.
+Attach the handler to a LangChain retriever. By default, an empty document list reports the retriever query as a knowledge gap and a nonempty result does not report. Reports use a bounded background queue and one worker, so Kebivo retries never delay retrieval. A full queue drops reports with a warning, and delivery errors are logged rather than raised. Call `handler.flush(timeout=1)` before shutdown to wait for accepted reports.
 
 ```python
 import os
@@ -191,6 +270,49 @@ client = Kebivo(os.environ["KEBIVO_URL"], os.environ["KEBIVO_TOKEN"])
 handler = KebivoCallbackHandler(client, project_tags=["support"])
 documents = retriever.invoke(question, config={"callbacks": [handler]})
 ```
+
+**A default retriever never reports.** `vectorstore.as_retriever()` returns its `k` nearest documents whenever the store has any, however poor the match, so the empty-list rule never fires. Use one of these two setups instead.
+
+Have the retriever drop weak matches, so a weak retrieval comes back empty:
+
+```python
+retriever = vectorstore.as_retriever(
+    search_type="similarity_score_threshold",
+    search_kwargs={"k": 4, "score_threshold": 0.5},
+)
+handler = KebivoCallbackHandler(client, project_tags=["support"])
+```
+
+Or keep returning the top documents to your model, and report when all of them score below a threshold. Pass `is_gap=min_score(threshold)`, which reads each document's relevance score from `metadata["score"]` (choose another key with `key=`). A retrieval is a gap when every document scores below the threshold, or when there are no documents. **A document with no numeric score never counts as weak**, so this predicate reports nothing unless your retriever writes the score into metadata. `as_retriever()` does not, so subclass it. Override both methods: `invoke` uses the first, and `ainvoke`, which async LangGraph nodes call, uses the second. With only the first, async retrievals carry no score and never report.
+
+```python
+from kebivo_client.langchain import KebivoCallbackHandler, min_score
+from langchain_core.vectorstores import VectorStoreRetriever
+
+class ScoredRetriever(VectorStoreRetriever):
+    def _get_relevant_documents(self, query, *, run_manager, **kwargs):
+        pairs = self.vectorstore.similarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+    async def _aget_relevant_documents(self, query, *, run_manager, **kwargs):
+        pairs = await self.vectorstore.asimilarity_search_with_relevance_scores(
+            query, **self.search_kwargs | kwargs
+        )
+        return [
+            doc.model_copy(update={"metadata": {**doc.metadata, "score": score}})
+            for doc, score in pairs
+        ]
+
+retriever = ScoredRetriever(vectorstore=vectorstore, search_kwargs={"k": 4})
+handler = KebivoCallbackHandler(client, project_tags=["support"], is_gap=min_score(0.5))
+```
+
+Any real number counts as a score, including NumPy values such as the `float32` scores FAISS returns. LangChain intends relevance scores to run from 0 (unrelated) to 1 (most similar), but the range and spread depend on your store, its distance metric and your embedding model. FAISS with its default L2 distance, for example, can return negative scores for embeddings that are not normalized. Print the scores for some questions your documents answer and some they don't, and pick the threshold between them. `is_gap` accepts any function that takes the document list and returns `True` for a gap. If it raises, the error is logged and the retrieval is not reported. [`examples/frameworks/langchain/weak_retrieval.py`](../examples/frameworks/langchain/weak_retrieval.py) runs all three setups side by side without a model.
 
 In a LangGraph retrieval node, pass the graph's callback config through to the retriever so the handler sees its run:
 
@@ -207,15 +329,15 @@ result = graph.invoke(
 )
 ```
 
-Here `retriever`, `question`, and `graph` are your existing application objects; register `retrieve` as a node in the graph. This reports only an empty retrieval, without needing a model to decide to call a tool.
+Here `retriever`, `question`, and `graph` are your existing application objects; register `retrieve` as a node in the graph. This reports a retrieval the handler counts as a gap, without needing a model to decide to call a tool.
 
 ## TypeScript SDK
 
-The [standalone TypeScript SDK](../sdk/typescript/README.md) provides the same calls and retry behavior for Node 20+ using global `fetch`, with no runtime dependencies. Install it by local path or copy its ESM file. It is not published to npm. Keep project tokens on the server; never embed them in browser code.
+The [standalone TypeScript SDK](../sdk/typescript/README.md) provides the same calls, including `list_open_gaps({ status, sort, limit, cursor })`, and the same retry behavior for Node 20+ using global `fetch`, with no runtime dependencies. Install it by local path or copy its ESM file. It is not published to npm. Keep project tokens on the server; never embed them in browser code.
 
 ## Examples
 
-Each example sends one knowledge gap, reuses one idempotency key across retries, retries `429` and `5xx` with backoff, and stops on other errors. They read `KEBIVO_URL` (default `http://127.0.0.1:8000`) and `KEBIVO_TOKEN`. The acceptance suite (`make e2e`) runs every file in [`examples/`](../examples/) against a built container, and the project page in the admin UI shows the same snippets with your project's endpoint.
+Each example sends one knowledge gap, reuses one idempotency key across retries, retries `429`, `5xx` and network errors with backoff (six attempts over about 30 seconds, enough for a container restart), and stops on other `4xx` answers. They read `KEBIVO_URL` (default `http://127.0.0.1:8000`) and `KEBIVO_TOKEN`. The acceptance suite (`make e2e`) runs every file in [`examples/`](../examples/) against a built container, and the project page in the admin UI shows shorter versions, without retries, filled in with your project's endpoint.
 
 ### cURL
 
@@ -294,7 +416,7 @@ Kebivo stores it as `unverified`. It never changes your knowledge base: a person
 
 ## After submission
 
-Track the event in the admin inbox (`/inbox`), where it appears in a feedback group. Delivery status for each destination is in the delivery log (`/deliveries`). Webhook receivers get the [versioned payload](destinations.md#webhook-payload-and-verification), and [`examples/webhook_receiver.py`](../examples/webhook_receiver.py) shows how to verify it.
+Track the event in the admin inbox (`/inbox`), where it appears in a feedback group. Delivery status for each destination is in the delivery log (`/deliveries`). Webhook receivers get the [versioned 1.1 payload](destinations.md#webhook-payload-and-verification), whose `reopened` boolean marks the report that reopened a resolved group; [`examples/webhook_receiver.py`](../examples/webhook_receiver.py) shows how to verify it.
 
 Kebivo does not serve an OpenAPI document or interactive API docs. For agent prompts that decide when to report, start from [`examples/agent-instructions.md`](../examples/agent-instructions.md).
 

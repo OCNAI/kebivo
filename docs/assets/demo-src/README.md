@@ -12,7 +12,7 @@
 
 ## Re-encode the README GIF
 
-The scene stills are rendered with the website source. Put them in this directory as `scene-1.png` … `scene-5.png`, then build the 30 fps frame sequence and encode it. Encoding the stills keeps the GIF close to 900 KB; encoding the website MP4 directly carries its compression noise and roughly doubles the size.
+The five scene stills are rendered from the kebivo.com website source, which is not public, and they are not committed here. Without them you cannot rebuild the GIF from scratch; the steps below record how `../demo.gif` was made. With the stills in this directory as `scene-1.png` … `scene-5.png`, build the 30 fps frame sequence and encode it. Encoding the stills keeps the GIF close to 900 KB; encoding the website MP4 directly carries its compression noise and roughly doubles the size.
 
 ```sh
 cd docs/assets/demo-src

@@ -8,68 +8,67 @@ Kebivo itself is licensed under Apache-2.0 (the `LICENSE` file in the repository
 
 **Packages flagged for review: 1.**
 
-## Python runtime packages (46)
+## Python runtime packages (45)
 
-| Package | Version | License | Apache-2.0 |
-| --- | --- | --- | --- |
-| alembic | 1.16.1 | MIT | Compatible |
-| annotated-doc | 0.0.5 | MIT | Compatible |
-| annotated-types | 0.8.0 | MIT | Compatible |
-| anyio | 4.15.1 | MIT | Compatible |
-| argon2-cffi | 23.1.0 | MIT | Compatible |
-| argon2-cffi-bindings | 26.1.0 | MIT | Compatible |
-| attrs | 26.1.0 | MIT | Compatible |
-| certifi | 2026.10.19 | MPL-2.0 | **Review** (weak copyleft) |
-| cffi | 2.1.1 | MIT-0 | Compatible |
-| click | 8.5.0 | BSD-3-Clause | Compatible |
-| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | Compatible |
-| fastapi | 0.143.3 | MIT | Compatible |
-| greenlet | 3.5.6 | MIT AND PSF-2.0 | Compatible |
-| h11 | 0.16.0 | MIT | Compatible |
-| httpcore | 1.0.9 | BSD-3-Clause | Compatible |
-| httpcore2 | 2.13.1 | BSD-3-Clause | Compatible |
-| httptools | 0.9.0 | MIT | Compatible |
-| httpx | 0.28.1 | BSD-3-Clause | Compatible |
-| httpx2 | 2.13.1 | BSD-3-Clause | Compatible |
-| idna | 3.20 | BSD-3-Clause | Compatible |
-| jsonschema | 4.26.0 | MIT | Compatible |
-| jsonschema-specifications | 2025.9.1 | MIT | Compatible |
-| mako | 1.4.3 | MIT | Compatible |
-| markupsafe | 3.0.4 | BSD-3-Clause | Compatible |
-| mcp | 2.3.0 | MIT | Compatible |
-| mcp-types | 2.3.0 | MIT | Compatible |
-| opentelemetry-api | 1.45.2 | Apache-2.0 | Compatible |
-| pycparser | 3.11 | BSD-3-Clause | Compatible |
-| pydantic | 2.14.1 | MIT | Compatible |
-| pydantic-core | 2.50.1 | MIT | Compatible |
-| pyjwt | 2.15.1 | MIT | Compatible |
-| python-dotenv | 1.2.4 | BSD-3-Clause | Compatible |
-| python-multipart | 0.0.32 | Apache-2.0 | Compatible |
-| pyyaml | 6.0.3 | MIT | Compatible |
-| referencing | 0.37.0 | MIT | Compatible |
-| rpds-py | 2026.9.1 | MIT | Compatible |
-| sqlalchemy | 2.0.41 | MIT | Compatible |
-| sse-starlette | 3.0.3 | BSD-3-Clause | Compatible |
-| starlette | 1.8.0 | BSD-3-Clause | Compatible |
-| truststore | 0.10.5 | MIT | Compatible |
-| typing-extensions | 4.16.0 | PSF-2.0 | Compatible |
-| typing-inspection | 0.4.4 | MIT | Compatible |
-| uvicorn | 0.34.2 | BSD-3-Clause | Compatible |
-| uvloop | 0.23.0 | Apache-2.0 OR MIT | Compatible |
-| watchfiles | 1.3.0 | MIT | Compatible |
-| websockets | 17.2 | BSD-3-Clause | Compatible |
+| Package | License | Apache-2.0 |
+| --- | --- | --- |
+| alembic | MIT | Compatible |
+| annotated-doc | MIT | Compatible |
+| annotated-types | MIT | Compatible |
+| anyio | MIT | Compatible |
+| argon2-cffi | MIT | Compatible |
+| argon2-cffi-bindings | MIT | Compatible |
+| attrs | MIT | Compatible |
+| certifi | MPL-2.0 | **Review** (weak copyleft) |
+| cffi | MIT-0 | Compatible |
+| click | BSD-3-Clause | Compatible |
+| cryptography | Apache-2.0 OR BSD-3-Clause | Compatible |
+| fastapi | MIT | Compatible |
+| h11 | MIT | Compatible |
+| httpcore | BSD-3-Clause | Compatible |
+| httpcore2 | BSD-3-Clause | Compatible |
+| httptools | MIT | Compatible |
+| httpx | BSD-3-Clause | Compatible |
+| httpx2 | BSD-3-Clause | Compatible |
+| idna | BSD-3-Clause | Compatible |
+| jsonschema | MIT | Compatible |
+| jsonschema-specifications | MIT | Compatible |
+| mako | MIT | Compatible |
+| markupsafe | BSD-3-Clause | Compatible |
+| mcp | MIT | Compatible |
+| mcp-types | MIT | Compatible |
+| opentelemetry-api | Apache-2.0 | Compatible |
+| pycparser | BSD-3-Clause | Compatible |
+| pydantic | MIT | Compatible |
+| pydantic-core | MIT | Compatible |
+| pyjwt | MIT | Compatible |
+| python-dotenv | BSD-3-Clause | Compatible |
+| python-multipart | Apache-2.0 | Compatible |
+| pyyaml | MIT | Compatible |
+| referencing | MIT | Compatible |
+| rpds-py | MIT | Compatible |
+| sqlalchemy | MIT | Compatible |
+| sse-starlette | BSD-3-Clause | Compatible |
+| starlette | BSD-3-Clause | Compatible |
+| truststore | MIT | Compatible |
+| typing-extensions | PSF-2.0 | Compatible |
+| typing-inspection | MIT | Compatible |
+| uvicorn | BSD-3-Clause | Compatible |
+| uvloop | Apache-2.0 OR MIT | Compatible |
+| watchfiles | MIT | Compatible |
+| websockets | BSD-3-Clause | Compatible |
 
 ## npm packages in the admin UI bundle (3)
 
-| Package | Version | License | Apache-2.0 |
-| --- | --- | --- | --- |
-| react | 19.1.0 | MIT | Compatible |
-| react-dom | 19.1.0 | MIT | Compatible |
-| scheduler | 0.26.0 | MIT | Compatible |
+| Package | License | Apache-2.0 |
+| --- | --- | --- |
+| react | MIT | Compatible |
+| react-dom | MIT | Compatible |
+| scheduler | MIT | Compatible |
 
 ## Review notes
 
-- **certifi 2026.10.19** (MPL-2.0): File-level copyleft. Kebivo ships the files unmodified, which an Apache-2.0 distribution may include; keep the MPL notice and point to the upstream source. Modified MPL files would have to stay under MPL-2.0.
+- **certifi** (MPL-2.0): File-level copyleft. Kebivo ships the files unmodified, which an Apache-2.0 distribution may include; keep the MPL notice and point to the upstream source. Modified MPL files would have to stay under MPL-2.0.
 
 ## Other shipped components
 

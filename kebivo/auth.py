@@ -2,26 +2,37 @@
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import time
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from kebivo.models import AdminSession, AdminUser, AuditEvent, LoginAttempt, now_utc
-from kebivo.settings import Settings
+from kebivo.settings import Settings, canonical_ip
 
 COOKIE_NAME = "kebivo_admin_session"
 SESSION_SECONDS = 8 * 60 * 60
 IDLE_SECONDS = 30 * 60
 LOGIN_WINDOW = timedelta(minutes=15)
+# Hard lock: this many failures for one email from one source address.
 LOGIN_LIMIT = 5
+# One source address trying many emails is capped more loosely.
+LOGIN_SOURCE_LIMIT = 20
+# Failures for one email from all sources only add a capped, escalating delay.
+# One source alone never reaches it, and a source that signed in to that email
+# within LOGIN_KNOWN_SOURCE skips it, so attackers with many addresses can't
+# hold the administrator out of their usual address.
+LOGIN_EMAIL_FREE = 2 * LOGIN_LIMIT
+LOGIN_EMAIL_MAX_DELAY = 60
+LOGIN_KNOWN_SOURCE = timedelta(days=30)
 PASSWORD_HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 _DEVELOPMENT_KEY = secrets.token_bytes(32)
 _DUMMY_PASSWORD_HASH = PASSWORD_HASHER.hash(secrets.token_urlsafe(32))
@@ -86,6 +97,13 @@ def origin_allowed(request: Request) -> bool:
         return False
 
 
+REMOTE_ACCESS_HINT = (
+    "To sign in from another address, put an HTTPS reverse proxy in front of Kebivo "
+    "and add its https:// origin to ALLOWED_ORIGINS, or open an SSH or VPN tunnel and "
+    "use http://127.0.0.1. See https://docs.kebivo.com/self-hosting/#reverse-proxy-and-tls"
+)
+
+
 def wrong_origin_error(request: Request) -> HTTPException:
     configured = request.app.state.settings.allowed_origins
     return HTTPException(
@@ -93,24 +111,90 @@ def wrong_origin_error(request: Request) -> HTTPException:
         detail=(
             f"Page origin is not in ALLOWED_ORIGINS. Configured origins: {', '.join(configured)}"
             if configured
-            else "Page origin must match the loopback Host; set ALLOWED_ORIGINS for other origins"
+            else "Without ALLOWED_ORIGINS, Kebivo accepts the admin console only from localhost. "
+            + REMOTE_ACCESS_HINT
         ),
     )
 
 
 def _peer_ip(request: Request) -> str:
-    peer = request.client.host if request.client else "unknown"
-    if peer not in request.app.state.settings.trusted_proxy_ips:
-        return peer
-    forwarded = request.headers.get("x-forwarded-for", "")
-    # The configured proxy must replace X-Forwarded-For with the immediate client.
-    candidate = forwarded.split(",", 1)[0].strip()
+    raw_peer = request.client.host if request.client else "unknown"
     try:
-        import ipaddress
-
-        return str(ipaddress.ip_address(candidate))
+        peer = canonical_ip(raw_peer)
     except ValueError:
+        peer = raw_peer
+    trusted = request.app.state.settings.trusted_proxy_ips
+    if peer not in trusted:
         return peer
+
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    for candidate in reversed(forwarded.split(",")):
+        try:
+            address = canonical_ip(candidate)
+        except ValueError:
+            return peer
+        if address not in trusted:
+            return address
+    return peer
+
+
+def _login_source_ip(request: Request) -> str:
+    source = _peer_ip(request)
+    try:
+        address = ipaddress.ip_address(source)
+    except ValueError:
+        return source
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return source
+
+
+def _login_wait(db: Session, identity_key: str, source_key: str) -> int:
+    """Seconds this email and source must wait before another login attempt."""
+    now = now_utc()
+    failed = select(LoginAttempt.attempted_at).where(
+        LoginAttempt.succeeded.is_(False), LoginAttempt.attempted_at >= now - LOGIN_WINDOW
+    )
+
+    def recent(*conditions: Any) -> list[datetime]:
+        rows = db.scalars(failed.where(*conditions).order_by(LoginAttempt.attempted_at)).all()
+        return [row if row.tzinfo else row.replace(tzinfo=UTC) for row in rows]
+
+    def window_wait(times: list[datetime], limit: int) -> float:
+        # The window reopens once enough of the oldest failures have aged out.
+        if len(times) < limit:
+            return 0
+        return (times[len(times) - limit] + LOGIN_WINDOW - now).total_seconds()
+
+    waits = [
+        window_wait(
+            recent(LoginAttempt.email == identity_key, LoginAttempt.ip_address == source_key),
+            LOGIN_LIMIT,
+        ),
+        window_wait(recent(LoginAttempt.ip_address == source_key), LOGIN_SOURCE_LIMIT),
+    ]
+    by_email = recent(LoginAttempt.email == identity_key)
+    known_source = (
+        len(by_email) >= LOGIN_EMAIL_FREE
+        and db.scalar(
+            select(LoginAttempt.id)
+            .where(
+                LoginAttempt.succeeded.is_(True),
+                LoginAttempt.email == identity_key,
+                LoginAttempt.ip_address == source_key,
+                LoginAttempt.attempted_at >= now - LOGIN_KNOWN_SOURCE,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+    if len(by_email) >= LOGIN_EMAIL_FREE and not known_source:
+        delay = min(2 ** min(len(by_email) - LOGIN_EMAIL_FREE, 6), LOGIN_EMAIL_MAX_DELAY)
+        waits.append((by_email[-1] + timedelta(seconds=delay) - now).total_seconds())
+    longest = max(waits)
+    return int(longest) + 1 if longest > 0 else 0
 
 
 def _audit(db: Session, action: str, admin_id: str | None = None) -> None:
@@ -265,53 +349,71 @@ def install_auth_routes(app: Any) -> None:
         email = normalize_email(body.email)
         settings = request.app.state.settings
         identity_key = _private_digest(settings, "email:" + email)
-        source_key = _private_digest(settings, "ip:" + _peer_ip(request))[:40]
-        since = now_utc() - LOGIN_WINDOW
-        failures = (
+        source_key = _private_digest(settings, "ip:" + _login_source_ip(request))[:40]
+
+        def throttled(wait: int) -> HTTPException:
+            return HTTPException(
+                status_code=429,
+                detail=f"Too many login attempts. Try again in {wait} seconds.",
+                headers={"Retry-After": str(wait)},
+            )
+
+        # Reject throttled requests with a plain read, so a flood never takes the
+        # write lock. Then check again and record the attempt in one write
+        # transaction, before the slow password check, so parallel requests
+        # cannot all pass the throttle.
+        wait = _login_wait(db, identity_key, source_key)
+        db.rollback()
+        if wait:
+            raise throttled(wait)
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        wait = _login_wait(db, identity_key, source_key)
+        if wait:
+            db.rollback()
+            raise throttled(wait)
+
+        # Cap failures only. Sign-ins mark known sources and need the right
+        # password, so they are kept and must not count toward the cap, or
+        # enough of them would delete every failure and switch off the lockout.
+        failure_count = (
             db.scalar(
                 select(func.count())
                 .select_from(LoginAttempt)
-                .where(
-                    or_(LoginAttempt.email == identity_key, LoginAttempt.ip_address == source_key),
-                    LoginAttempt.succeeded.is_(False),
-                    LoginAttempt.attempted_at >= since,
-                )
+                .where(LoginAttempt.succeeded.is_(False))
             )
             or 0
         )
-        if failures >= LOGIN_LIMIT:
-            raise HTTPException(status_code=429, detail="Too many login attempts")
-
-        attempt_count = db.scalar(select(func.count()).select_from(LoginAttempt)) or 0
-        if attempt_count >= 20_000:
-            oldest_ids = select(LoginAttempt.id).order_by(LoginAttempt.attempted_at).limit(1_000)
+        if failure_count >= 20_000:
+            oldest_ids = (
+                select(LoginAttempt.id)
+                .where(LoginAttempt.succeeded.is_(False))
+                .order_by(LoginAttempt.attempted_at)
+                .limit(1_000)
+            )
             db.execute(delete(LoginAttempt).where(LoginAttempt.id.in_(oldest_ids)))
         stale_ids = (
             select(LoginAttempt.id)
-            .where(LoginAttempt.attempted_at < now_utc() - timedelta(days=30))
+            .where(LoginAttempt.attempted_at < now_utc() - LOGIN_KNOWN_SOURCE)
             .order_by(LoginAttempt.attempted_at)
             .limit(500)
         )
         db.execute(delete(LoginAttempt).where(LoginAttempt.id.in_(stale_ids)))
+        attempt = LoginAttempt(
+            email=identity_key, ip_address=source_key, succeeded=False, attempted_at=now_utc()
+        )
+        db.add(attempt)
+        db.commit()
 
         admin = db.scalar(select(AdminUser).where(AdminUser.email == email))
         verified = verify_password(
             admin.password_hash if admin is not None else _DUMMY_PASSWORD_HASH, body.password
         )
-        valid = bool(admin and admin.is_active and verified)
-        db.add(
-            LoginAttempt(
-                email=identity_key,
-                ip_address=source_key,
-                succeeded=valid,
-                attempted_at=now_utc(),
-            )
-        )
-        if not valid:
+        if not (admin and admin.is_active and verified):
             _audit(db, "admin.login_failed")
             db.commit()
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
+        attempt.succeeded = True
         assert admin is not None
         return issue_session(db, admin, request)
 

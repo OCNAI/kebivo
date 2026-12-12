@@ -53,9 +53,41 @@ curl --fail --silent "http://127.0.0.1:${port}/health/live" | grep -q '"status":
 curl --fail --silent "http://127.0.0.1:${port}/health/ready" | grep -q '"worker":"ok"'
 curl --fail --silent "http://127.0.0.1:${port}/" | grep -q '<div id="root">'
 
+# Requests from loopback must keep their socket peer even when they send X-Forwarded-For.
+"${compose[@]}" exec -T app python - <<'PY'
+import json
+import os
+import urllib.error
+import urllib.request
+from kebivo.auth import LOGIN_SOURCE_LIMIT
+
+codes = []
+for number in range(LOGIN_SOURCE_LIMIT + 1):
+    request = urllib.request.Request(
+        "http://127.0.0.1:8000/api/v1/auth/login",
+        json.dumps({"email": f"unknown{number}@example.test", "password": "wrong"}).encode(),
+        {"Content-Type": "application/json", "Origin": os.environ["ALLOWED_ORIGINS"], "X-Forwarded-For": f"198.51.100.{number}"},
+    )
+    try:
+        urllib.request.urlopen(request, timeout=5)
+    except urllib.error.HTTPError as error:
+        codes.append(error.code)
+assert codes == [401] * LOGIN_SOURCE_LIMIT + [429], codes
+print({"loopback_forwarded_login_limits": "passed"})
+PY
+
 # Bootstrap through the local-only container CLI and exercise login/CSRF/logout.
 printf 'smoke-admin-password-123\nsmoke-admin-password-123\n' | \
   "${compose[@]}" exec -T app python -m kebivo.cli bootstrap \
+    --email smoke-admin@example.invalid --password-stdin
+# Without a terminal, the prompt exits with one line; --password-stdin works without one.
+if no_tty="$("${compose[@]}" exec -T app python -m kebivo.cli reset-password \
+  --email smoke-admin@example.invalid </dev/null 2>&1)"; then
+  echo "reset-password without a terminal should fail" >&2; exit 1
+fi
+[ "$no_tty" = "Run with docker exec -it (needs a terminal), or use --password-stdin" ] || { echo "$no_tty" >&2; exit 1; }
+printf 'smoke-admin-password-123\nsmoke-admin-password-123\n' | \
+  "${compose[@]}" exec -T app python -m kebivo.cli reset-password \
     --email smoke-admin@example.invalid --password-stdin
 cookie_jar="$(mktemp)"
 trap 'rm -f "$cookie_jar"; cleanup' EXIT

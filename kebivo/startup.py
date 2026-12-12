@@ -16,6 +16,7 @@ from urllib.parse import quote
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from alembic.util.exc import CommandError
 
 from kebivo.settings import Settings, SettingsError
 
@@ -23,6 +24,8 @@ LOCK_NAME = ".kebivo.lock"
 BACKUP_PREFIX = "pre-upgrade-"
 BACKUP_SUFFIX = ".sqlite3"
 DATABASE_FILE_SUFFIXES = ("", "-wal", "-shm")
+# The trailing "*" also matches SQLite -wal, -shm and -journal sidecars.
+TEMPORARY_BACKUP_PATTERNS = (".pre-upgrade-*.tmp", ".app-sqlite-*.tmp*")
 
 
 class StartupError(RuntimeError):
@@ -84,7 +87,14 @@ def _fsync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
-def backup_before_upgrade(database: Path, revision: str) -> Path:
+def remove_interrupted_backups(directory: Path) -> None:
+    """Remove temporary backup files left by an interrupted previous start."""
+    for pattern in TEMPORARY_BACKUP_PATTERNS:
+        for path in directory.glob(pattern):
+            path.unlink(missing_ok=True)
+
+
+def backup_before_upgrade(database: Path, revision: str, known: set[str]) -> Path:
     """Write a checked backup next to the database and remove older pre-upgrade backups."""
     target = database.with_name(f"{BACKUP_PREFIX}{revision}{BACKUP_SUFFIX}")
     descriptor, name = tempfile.mkstemp(prefix=".pre-upgrade-", suffix=".tmp", dir=database.parent)
@@ -108,8 +118,9 @@ def backup_before_upgrade(database: Path, revision: str) -> Path:
         _fsync_directory(database.parent)
     finally:
         temporary.unlink(missing_ok=True)
+    known_backups = {f"{BACKUP_PREFIX}{item}{BACKUP_SUFFIX}" for item in known}
     for old in database.parent.glob(f"{BACKUP_PREFIX}*{BACKUP_SUFFIX}"):
-        if old != target:
+        if old != target and old.name in known_backups:
             old.unlink(missing_ok=True)
     _fsync_directory(database.parent)
     return target
@@ -123,11 +134,26 @@ def prepare_database(database: Path, config: Config) -> Path | None:
     known = {script.revision for script in scripts.walk_revisions()}
     # Migrate the file that was checked and backed up, whatever DATABASE_URL says.
     config.attributes["database_url"] = f"sqlite:///{database}"
+    if revision is not None and revision not in known:
+        # From a newer release. Stop before Alembic, and before a backup that would prune
+        # the copy taken before that upgrade.
+        copies = sorted(
+            path.name
+            for path in database.parent.glob(f"{BACKUP_PREFIX}*{BACKUP_SUFFIX}")
+            if path.name[len(BACKUP_PREFIX) : -len(BACKUP_SUFFIX)] in known
+        )
+        restore = (
+            f"restore {database.parent / copies[-1]} (this loses anything written since then)"
+            if copies
+            else "restore a backup"
+        )
+        raise StartupError(
+            f"This database was written by a newer Kebivo (revision {revision}). "
+            f"Start that version again, or {restore}. Nothing was changed."
+        )
     backup = None
-    # A revision this image does not know is from a newer release: Alembic refuses it
-    # below, and backing it up would delete the copy taken before that upgrade.
-    if revision in known and revision != head:
-        backup = backup_before_upgrade(database, revision)
+    if revision is not None and revision != head:
+        backup = backup_before_upgrade(database, revision, known)
         print(f"Kebivo: backed up the database before upgrading to {backup}", flush=True)
     command.upgrade(config, "head")
     return backup
@@ -139,9 +165,10 @@ def main(argv: list[str]) -> None:
     try:
         database = Path(Settings.from_env().database_path).resolve()
         lock = acquire_instance_lock(database.parent)
+        remove_interrupted_backups(database.parent)
         restrict_database_files(database)
         prepare_database(database, Config("alembic.ini"))
-    except (StartupError, SettingsError) as exc:
+    except (StartupError, SettingsError, CommandError, PermissionError) as exc:
         raise SystemExit(str(exc)) from None
     os.set_inheritable(lock, True)
     os.execvp(argv[0], argv)

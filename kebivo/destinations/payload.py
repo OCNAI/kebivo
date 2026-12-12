@@ -19,18 +19,29 @@ def payload_v1(
     created_at: datetime,
     group_id: str | None = None,
     occurrence_count: int = 1,
+    conversation_id: str | None = None,
+    source_event_id: str | None = None,
+    reopened: bool = False,
     test: bool = False,
 ) -> dict[str, Any]:
+    # 1.1 adds the reporter's own trace IDs; user_reference never leaves Kebivo.
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "delivery_id": delivery_id,
         "event_id": event_id,
         "group_id": group_id,
         "event_type": event_type,
         "project": {"id": project_id, "name": project_name},
-        "feedback": {"question": question, "correction": correction, "context": context},
+        "feedback": {
+            "question": question,
+            "correction": correction,
+            "context": context,
+            "conversation_id": conversation_id or None,
+            "source_event_id": source_event_id or None,
+        },
         "tags": tags,
         "occurrence_count": occurrence_count,
+        "reopened": reopened,
         "created_at": created_at.replace(tzinfo=created_at.tzinfo or UTC).isoformat(),
         "test": test,
     }

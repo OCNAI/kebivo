@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "files": ["agent.ts"]
+  "files": ["agent.ts", "rest.ts", "rest.test.ts"]
 }

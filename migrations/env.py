@@ -8,7 +8,8 @@ from kebivo.models import Base
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep loggers created before migrating (startup, app) enabled.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 database_url = (
     config.attributes.get("database_url")
     or os.getenv("DATABASE_URL")
@@ -75,7 +76,7 @@ def run_migrations_online() -> None:
                 broken = connection.exec_driver_sql("PRAGMA foreign_key_check").first()
                 if broken:
                     raise RuntimeError(
-                        f"Migration left a {broken[0]} row (rowid {broken[1]}) that points "
+                        f"Migration found a {broken[0]} row (rowid {broken[1]}) that points "
                         f"to a missing {broken[2]} row; nothing was changed"
                     )
 

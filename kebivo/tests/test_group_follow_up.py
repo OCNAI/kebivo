@@ -88,6 +88,31 @@ def test_resolved_then_reopened_by_recurrence(tmp_path: Path) -> None:
     app.state.engine.dispose()
 
 
+def test_reopening_report_includes_previous_answer_excerpt_or_null(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    with_answer = _group(client, project["id"], token)
+    without_answer_event = post(client, token, {**QUESTION, "question": "Do you ship to Europe?"})
+    without_answer = str(
+        client.get(f"/api/v1/admin/feedback/{without_answer_event.json()['event_id']}").json()[
+            "group"
+        ]["id"]
+    )
+    for group_id, question in (
+        (with_answer, QUESTION),
+        (without_answer, {**QUESTION, "question": "Do you ship to Europe?"}),
+    ):
+        _resolve(client, group_id)
+        payload = (
+            {**question, "previous_answer": "A" * 300} if group_id == with_answer else question
+        )
+        post(client, token, payload)
+    first = client.get(f"/api/v1/admin/groups/{with_answer}").json()
+    second = client.get(f"/api/v1/admin/groups/{without_answer}").json()
+    assert first["reopened"]["report"]["previous_answer_excerpt"] == "A" * 279 + "…"
+    assert second["reopened"]["report"]["previous_answer_excerpt"] is None
+    app.state.engine.dispose()
+
+
 def test_note_on_resolve_is_optional_and_needs_a_resolved_group(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     group_id = _group(client, project["id"], token)
@@ -127,4 +152,67 @@ def test_merging_a_reopened_group_does_not_mark_the_target_reopened(tmp_path: Pa
     assert merged.is_success
     assert _row(client, target, reopened="true") is None
     assert _row(client, target)["reopened"] is None  # type: ignore[index]
+    app.state.engine.dispose()
+
+
+def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Path) -> None:
+    from sqlalchemy import select
+
+    from kebivo.models import (
+        Delivery,
+        Destination,
+        FeedbackEvent,
+        RoutingRule,
+        RoutingRuleDestination,
+    )
+    from kebivo.worker.runner import Worker
+
+    client, app, project, _token = setup(tmp_path)
+    factory = app.state.session_factory
+    headers = write_headers(client)
+    client.patch(
+        f"/api/v1/projects/{project['id']}",
+        json={"settings": {"deduplication": {"mode": "exact"}}},
+        headers=headers,
+    )
+    with factory() as db:
+        # The default mode, which suppresses a group it has already delivered.
+        destination = Destination(name="Inbox", type="inbox", config_json="{}")
+        rule = RoutingRule(
+            project_id=project["id"],
+            name="Gaps",
+            priority=1,
+            enabled=True,
+            event_types_json='["knowledge_gap"]',
+            match_mode="any",
+            match_behavior="continue",
+        )
+        db.add_all([destination, rule])
+        db.flush()
+        db.add(RoutingRuleDestination(rule_id=rule.id, destination_id=destination.id))
+        db.commit()
+    worker = Worker(factory, app.state.settings)
+
+    def send_test_event() -> dict[str, str]:
+        sent: dict[str, str] = client.post(
+            f"/api/v1/projects/{project['id']}/test-event", headers=headers
+        ).json()
+        (job,) = worker._claim("job", 1)
+        worker._process_sync(job)
+        return sent
+
+    first = send_test_event()
+    _resolve(client, first["group_id"])
+    again = send_test_event()
+    assert again["group_id"] == first["group_id"]
+    assert client.get(f"/api/v1/admin/groups/{first['group_id']}").json()["status"] == "resolved"
+    summary = client.get("/api/v1/admin/groups/summary").json()
+    assert (summary["reopened"], summary["reopened_last_7d"]) == (0, 0)
+    with factory() as db:
+        delivered = db.scalars(select(Delivery.event_id).order_by(Delivery.created_at)).all()
+        assert delivered == [first["event_id"], again["event_id"]]
+        event = db.get(FeedbackEvent, again["event_id"])
+        assert event is not None
+        payload = worker._event_message(db, "delivery", event)
+    assert payload["test"] is True and payload["reopened"] is False
     app.state.engine.dispose()

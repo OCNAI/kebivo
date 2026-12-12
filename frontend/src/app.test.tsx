@@ -78,6 +78,52 @@ describe('authenticated dashboard', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Configured origins: https://admin.example.org');
   });
 
+  it('reports wrong credentials on sign-in without expiring a session', async () => {
+    globalThis.fetch = vi.fn(async input => String(input).endsWith('/auth/session')
+      ? new Response(JSON.stringify({ detail: 'Authentication required' }), { status: 401 })
+      : new Response(JSON.stringify({ detail: 'Invalid email or password' }), { status: 401 })) as typeof fetch;
+    await act(async () => { root.render(<App />); await new Promise(resolve => setTimeout(resolve, 0)); });
+    const expired = vi.fn(); addEventListener('session-expired', expired);
+    await act(async () => { container.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise(resolve => setTimeout(resolve, 0)); });
+    removeEventListener('session-expired', expired);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Wrong email or password.');
+    expect(document.activeElement).toBe(container.querySelector('#email'));
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it('shows how long to wait when sign-in is throttled', async () => {
+    globalThis.fetch = vi.fn(async input => String(input).endsWith('/auth/session')
+      ? new Response(JSON.stringify({ detail: 'Authentication required' }), { status: 401 })
+      : new Response(JSON.stringify({ detail: 'Too many login attempts. Try again in 840 seconds.' }), { status: 429, headers: { 'Retry-After': '840' } })) as typeof fetch;
+    await act(async () => { root.render(<App />); await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => { container.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Too many sign-in attempts. Try again in 14 minutes.');
+  });
+
+  it('does not re-select the ?project= project after the session expires', async () => {
+    const calls: string[] = [];
+    const project = { id: 'p1', name: 'Support', slug: 'support', description: null, is_active: true, archived_at: null, settings: {}, tags: [], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+    globalThis.fetch = vi.fn(async input => {
+      const path = String(input); calls.push(path);
+      if (path.endsWith('/auth/session')) return new Response(JSON.stringify({ admin: { id: 'a1', email: 'admin@example.org' }, csrf_token: 'csrf' }));
+      if (path.endsWith('/projects?limit=100')) return new Response(JSON.stringify({ items: [project], next_cursor: null }));
+      if (path.endsWith('/projects/p1')) return new Response(JSON.stringify(project));
+      if (path.includes('/projects/p1/')) return new Response(JSON.stringify({ items: [] }));
+      return new Response('{}');
+    }) as typeof fetch;
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    history.replaceState({}, '', '/?project=p1');
+    await act(async () => { root.render(<App />); });
+    await settle();
+    expect(calls.some(path => path.includes('/projects/p1'))).toBe(true);
+    const before = calls.filter(path => path.includes('/projects/p1')).length;
+    await act(async () => { window.dispatchEvent(new Event('session-expired')); });
+    await settle();
+    expect(container.querySelector('#password')).not.toBeNull();
+    expect(calls.filter(path => path.includes('/projects/p1')).length).toBe(before);
+    history.replaceState({}, '', '/');
+  });
+
   it('derives the new project slug from the name until the slug is edited', async () => {
     const posts: string[] = [];
     globalThis.fetch = vi.fn(async (input, init) => {
@@ -497,7 +543,10 @@ describe('feedback inbox', () => {
     history.replaceState({},'', '/');
     globalThis.fetch=vi.fn(async input=>{const url=String(input); if(url.endsWith('/auth/session'))return new Response(JSON.stringify({admin:{id:'a1',email:'admin@example.org'},csrf_token:'csrf'})); if(url.endsWith('/projects?limit=100'))return new Response(JSON.stringify({items:[],next_cursor:null})); if(url.endsWith('/admin/groups/summary'))return new Response(JSON.stringify({total_groups:0,total_events:0,groups_by_status:{},failed_deliveries_last_24h:0,top_open_gaps:[]})); if(url.includes('/admin/groups?'))return new Response(JSON.stringify({detail:'Authentication required'}),{status:401}); return new Response('{}');}) as typeof fetch;
     await act(async()=>{root.render(<App/>); await new Promise(r=>setTimeout(r,0));});
+    const expired=vi.fn(); addEventListener('session-expired',expired);
     await act(async()=>{container.querySelector<HTMLAnchorElement>('.top-nav a[href="/inbox"]')!.click(); await new Promise(r=>setTimeout(r,0));});
+    removeEventListener('session-expired',expired);
+    expect(expired).toHaveBeenCalled();
     expect(container.querySelector('#password')).not.toBeNull();
   });
   it('saves default tags and displays normalized slugs and 422 errors', async () => {

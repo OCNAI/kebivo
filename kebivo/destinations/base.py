@@ -233,8 +233,16 @@ class SlackAdapter(WebhookAdapter):
             {"type": "section", "text": {"type": "plain_text", "text": question}},
             {"type": "section", "fields": fields},
         ]
+        if message.get("reopened") is True:
+            blocks.insert(
+                0,
+                {
+                    "type": "context",
+                    "elements": [{"type": "plain_text", "text": "Came back after you resolved it"}],
+                },
+            )
         public_url = config.get("public_url")
-        if public_url and message.get("group_id") and not message.get("test"):
+        if public_url and message.get("group_id"):
             blocks.append(
                 {
                     "type": "actions",
@@ -250,7 +258,11 @@ class SlackAdapter(WebhookAdapter):
         return await super().send(
             {
                 "delivery_id": message["delivery_id"],
-                "text": "New Kebivo feedback",
+                "text": (
+                    "Came back after you resolved it"
+                    if message.get("reopened") is True
+                    else "New Kebivo feedback"
+                ),
                 "blocks": blocks,
             },
             config,

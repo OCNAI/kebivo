@@ -12,7 +12,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from kebivo.admin_group_membership import delete_feedback_event
@@ -26,11 +26,12 @@ from kebivo.models import (
     FeedbackEvent,
     FeedbackGroup,
     FeedbackGroupMember,
+    LoginAttempt,
     MaintenanceRun,
     ProcessingJob,
 )
 from kebivo.retention import due, preview, run
-from kebivo.settings import Settings, SettingsError
+from kebivo.settings import PROXY_WARNING, Settings, SettingsError
 from kebivo.tests.test_admin_groups import seeded
 from kebivo.tests.test_projects import ORIGIN, make_client, write_headers
 from kebivo.tests.test_tokens import issue_token
@@ -255,6 +256,61 @@ def test_each_retention_class_uses_its_own_setting(tmp_path: Path) -> None:
     assert run(app.state.session_factory, feedback_only, clock)["feedback"] == 1
 
 
+def test_digest_retention_keeps_latest_per_destination_and_cascades_attempts(
+    tmp_path: Path,
+) -> None:
+    _, app, project, _ = setup(tmp_path)
+    clock = datetime(2026, 1, 1, tzinfo=UTC)
+    old = clock - timedelta(days=60)
+    recent = clock - timedelta(days=7)
+    with app.state.session_factory() as db:
+        first = Destination(name="First digest", type="inbox", config_json="{}")
+        second = Destination(name="Second digest", type="inbox", config_json="{}")
+        db.add_all([first, second])
+        db.flush()
+        rows = [
+            Delivery(
+                project_id=project["id"],
+                destination_id=destination.id,
+                event_id=None,
+                status=status,
+                digest_period_start=created - timedelta(days=7),
+                digest_period_end=created,
+                created_at=created,
+            )
+            for destination, status, created in (
+                (first, "delivered", old - timedelta(days=7)),
+                (first, "delivered", old),
+                (first, "delivered", recent),
+                (second, "delivered", old),
+            )
+        ]
+        db.add_all(rows)
+        db.flush()
+        db.add(
+            DeliveryAttempt(
+                delivery_id=rows[0].id,
+                attempt_number=1,
+                trigger="auto",
+                started_at=recent,
+                result="success",
+            )
+        )
+        db.commit()
+        ids = [row.id for row in rows]
+    settings = replace(app.state.settings, delivery_log_retention_days=30)
+    assert preview(app.state.session_factory, settings, clock)["digest_deliveries"] == 2
+    counts = run(app.state.session_factory, settings, clock)
+    assert counts["digest_deliveries"] == 2
+    assert counts["delivery_attempts"] == 0
+    with app.state.session_factory() as db:
+        assert db.get(Delivery, ids[0]) is None
+        assert db.get(Delivery, ids[1]) is None
+        assert db.get(Delivery, ids[2]) is not None
+        assert db.get(Delivery, ids[3]) is not None
+        assert db.scalar(select(func.count()).select_from(DeliveryAttempt)) == 0
+
+
 def test_attempt_pruning_preserves_delivery_state_and_number(tmp_path: Path) -> None:
     client, app, a, _ = setup(tmp_path)
     old = datetime(2025, 1, 1, tzinfo=UTC)
@@ -303,6 +359,35 @@ def test_attempt_pruning_preserves_delivery_state_and_number(tmp_path: Path) -> 
     assert [attempt["attempt_number"] for attempt in retried.json()["attempts"]] == [3]
 
 
+def test_login_attempts_keep_sign_ins_for_the_known_source_window(tmp_path: Path) -> None:
+    _, app, _, _ = setup(tmp_path)
+    now = datetime(2026, 7, 1, tzinfo=UTC)
+    rows = {
+        ("failed", timedelta(minutes=16)): False,
+        ("failed", timedelta(minutes=14)): True,
+        ("signed_in", timedelta(minutes=16)): True,
+        ("signed_in", timedelta(days=29)): True,
+        ("signed_in", timedelta(days=31)): False,
+    }
+    with app.state.session_factory.begin() as db:
+        db.execute(delete(LoginAttempt))  # drop setup's own sign-in
+        db.add_all(
+            LoginAttempt(
+                email=f"{kind}-{age}",
+                ip_address="source",
+                succeeded=kind == "signed_in",
+                attempted_at=now - age,
+            )
+            for kind, age in rows
+        )
+    expected = sum(not kept for kept in rows.values())
+    assert preview(app.state.session_factory, app.state.settings, now)["login_attempts"] == expected
+    assert run(app.state.session_factory, app.state.settings, now)["login_attempts"] == expected
+    with app.state.session_factory() as db:
+        left = set(db.scalars(select(LoginAttempt.email)))
+    assert left == {f"{kind}-{age}" for (kind, age), kept in rows.items() if kept}
+
+
 def test_dry_run_and_settings_disclose_no_secret(tmp_path: Path) -> None:
     client, app, a, _ = setup(tmp_path)
     seed(app, a["id"], datetime(2025, 1, 1, tzinfo=UTC))
@@ -312,8 +397,12 @@ def test_dry_run_and_settings_disclose_no_secret(tmp_path: Path) -> None:
     assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
     assert client.get("/api/v1/admin/settings").status_code == 200
     payload = client.get("/api/v1/admin/settings").json()
-    assert payload["version"] == "0.5.1"
+    assert payload["version"] == "0.6.0"
     assert payload["retention"]["feedback_days"] == 180
+    assert payload["operations"]["proxy_warning"] == PROXY_WARNING
+    app.state.settings = replace(app.state.settings, trusted_proxy_ips=("172.17.0.1",))
+    payload = client.get("/api/v1/admin/settings").json()
+    assert payload["operations"]["proxy_warning"] is None
     assert "secret" not in json.dumps(payload).lower()
     assert "version" not in client.get("/health/live").text
     assert (
@@ -500,7 +589,7 @@ def test_migration_0012_upgrade_and_downgrade_keep_events(tmp_path: Path) -> Non
             ),
             {"hash": "a" * 64, "stamp": stamp},
         )
-        before = connection.exec_driver_sql(
+        before: str = connection.exec_driver_sql(
             "SELECT question FROM feedback_events WHERE id='e'"
         ).scalar_one()
     engine.dispose()
@@ -557,7 +646,7 @@ def test_cli_version_reads_project_version(
 ) -> None:
     monkeypatch.setattr("sys.argv", ["kebivo.cli", "version"])
     cli_main()
-    assert capsys.readouterr().out.strip() == "0.5.1"
+    assert capsys.readouterr().out.strip() == "0.6.0"
 
 
 def test_orphan_event_is_skipped_without_stopping_the_run(tmp_path: Path) -> None:

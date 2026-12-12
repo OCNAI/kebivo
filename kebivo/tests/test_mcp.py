@@ -117,6 +117,7 @@ async def _exercise(
                     invalid.is_error
                     and invalid.structured_content["error"]["code"] == "validation_error"
                 )
+                assert invalid.structured_content["error"]["fields"][0]["field"] == "question"
                 unknown = await session.call_tool(
                     "report_knowledge_gap", {"question": "x", "metadata": {"a": 1}}
                 )
@@ -315,7 +316,7 @@ def test_auth_lifecycle_and_zero_rows(running: tuple[str, Any, dict[str, Any], s
 
 def test_ip_limit_and_disabled_endpoint(running: tuple[str, Any, dict[str, Any], str, str]) -> None:
     url, app, _, _, both = running
-    app.state.feedback_limiter = FixedWindowLimiter()
+    app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)
     app.state.settings = replace(app.state.settings, feedback_rate_limit_per_ip=1)
     assert _mcp_post(url, both).status_code == 200
     denied = _mcp_post(url, both)
@@ -461,6 +462,7 @@ def test_invalid_allowed_host_fails_startup() -> None:
 
 def test_token_limit_is_tool_error(running: tuple[str, Any, dict[str, Any], str, str]) -> None:
     url, app, _, _, both = running
+    app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)
     app.state.settings = replace(app.state.settings, feedback_rate_limit_per_token=1)
 
     async def call_twice() -> tuple[Any, Any]:

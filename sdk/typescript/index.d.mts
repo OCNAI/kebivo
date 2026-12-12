@@ -20,6 +20,30 @@ export interface AcceptedFeedback {
   processing_status: string;
 }
 
+export type GapStatus = "open" | "in_progress" | "resolved" | "dismissed";
+
+export interface ListGapsOptions {
+  status?: GapStatus | GapStatus[];
+  sort?: "occurrences" | "last_seen";
+  limit?: number;
+  cursor?: string;
+}
+
+export interface OpenGap {
+  id: string;
+  question: string;
+  occurrence_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  tags: string[];
+  status: GapStatus;
+}
+
+export interface GapPage {
+  items: OpenGap[];
+  next_cursor: string | null;
+}
+
 export class KebivoError extends Error {}
 export class KebivoHTTPError extends KebivoError {
   readonly status_code: number;
@@ -33,4 +57,5 @@ export class Kebivo {
   constructor(url: string, token: string, options?: { timeout?: number });
   report_gap(question: string, options?: FeedbackOptions): Promise<AcceptedFeedback>;
   submit_correction(question: string, correction: string, options?: CorrectionOptions): Promise<AcceptedFeedback>;
+  list_open_gaps(options?: ListGapsOptions): Promise<GapPage>;
 }

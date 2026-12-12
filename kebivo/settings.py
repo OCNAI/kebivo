@@ -26,6 +26,31 @@ def _same_database(url_path: str, database_path: str) -> bool:
     return Path(url_path).resolve() == Path(database_path).resolve()
 
 
+def _is_loopback_host(hostname: str | None) -> bool:
+    try:
+        return ipaddress.ip_address(hostname or "").is_loopback
+    except ValueError:
+        return hostname in {"localhost", "localhost.localdomain"}
+
+
+def canonical_ip(value: str) -> str:
+    """Write an IP address one way, so a proxy matches however its address is written.
+
+    IPv4-mapped IPv6 (``::ffff:10.0.0.5``) becomes plain IPv4; IPv6 is compressed.
+    Raises ValueError when ``value`` is not an IP address.
+    """
+    address = ipaddress.ip_address(value.strip())
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(address)
+
+
+PROXY_WARNING = (
+    "Login limits and rate limits see one address for every client. "
+    "List every proxy hop in TRUSTED_PROXY_IPS; appending proxies are supported."
+)
+
+
 class SettingsError(ValueError):
     """Raised when application configuration is missing or invalid."""
 
@@ -60,6 +85,17 @@ class Settings:
     delivery_log_retention_days: int = 30
     audit_retention_days: int = 90
     file_backed_keys_with_public_access: bool = False
+
+    @property
+    def proxy_warning(self) -> str | None:
+        """Warn when a public HTTPS origin implies a proxy that is not trusted."""
+        if self.trusted_proxy_ips:
+            return None
+        for origin in self.allowed_origins:
+            parsed = urlsplit(origin)
+            if parsed.scheme == "https" and not _is_loopback_host(parsed.hostname):
+                return PROXY_WARNING
+        return None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -134,12 +170,15 @@ class Settings:
             parsed_url = make_url(database_url)
         except ArgumentError:
             raise SettingsError("DATABASE_URL must be a valid SQLite URL") from None
-        if "uri" in parsed_url.query:
+        if any(key.lower() == "uri" for key in parsed_url.query):
             raise SettingsError("DATABASE_URL SQLite URI mode is not supported")
         url_path = parsed_url.database or ""
         database_path = values.get("DATABASE_PATH", url_path)
         if not database_path.strip():
             raise SettingsError("DATABASE_PATH must be non-empty")
+        # SQLAlchemy reads "?" as the start of the query string; "#" is kept.
+        if "DATABASE_URL" not in values and "?" in database_path:
+            raise SettingsError("DATABASE_PATH must not contain ?")
         if environment == "production" and database_path == ":memory:":
             raise SettingsError("DATABASE_PATH must be persistent in production")
         # Startup, migrations, backups and the app must all use one file.
@@ -171,12 +210,13 @@ class Settings:
             ):
                 raise SettingsError("ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins")
             if environment == "production" and parsed.scheme == "http":
-                try:
-                    is_loopback = bool(ipaddress.ip_address(parsed.hostname or "").is_loopback)
-                except ValueError:
-                    is_loopback = parsed.hostname in {"localhost", "localhost.localdomain"}
-                if not is_loopback:
-                    raise SettingsError("Production ALLOWED_ORIGINS must use HTTPS except loopback")
+                if not _is_loopback_host(parsed.hostname):
+                    raise SettingsError(
+                        "Production ALLOWED_ORIGINS must use HTTPS except loopback. Put an "
+                        "HTTPS reverse proxy in front of Kebivo and list its https:// origin, "
+                        "or reach Kebivo through an SSH or VPN tunnel to http://127.0.0.1. "
+                        "See https://docs.kebivo.com/self-hosting/#reverse-proxy-and-tls"
+                    )
 
         public_url = values.get("PUBLIC_URL", "").rstrip("/") or None
         if public_url:
@@ -198,18 +238,24 @@ class Settings:
                 raise SettingsError("PUBLIC_URL must be an HTTPS origin")
 
         proxy_raw = values.get("TRUSTED_PROXY_IPS", "")
-        try:
-            trusted_proxy_ips = tuple(
-                dict.fromkeys(
-                    str(ipaddress.ip_address(value.strip()))
-                    for value in proxy_raw.split(",")
-                    if value.strip()
-                )
-            )
-        except ValueError as exc:
-            raise SettingsError(
-                "TRUSTED_PROXY_IPS must contain comma-separated IP addresses"
-            ) from exc
+        proxy_ips = []
+        for position, value in enumerate(proxy_raw.split(","), 1):
+            if not value.strip():
+                continue
+            try:
+                proxy_ips.append(canonical_ip(value))
+            except ValueError:
+                try:
+                    ipaddress.ip_network(value.strip(), strict=False)
+                except ValueError:
+                    problem = "invalid"
+                else:
+                    problem = "a CIDR range"
+                raise SettingsError(
+                    f"TRUSTED_PROXY_IPS entry {position} is {problem}; "
+                    "use comma-separated single IP addresses, not CIDR ranges"
+                ) from None
+        trusted_proxy_ips = tuple(dict.fromkeys(proxy_ips))
 
         def positive_limit(name: str, default: int) -> int:
             try:

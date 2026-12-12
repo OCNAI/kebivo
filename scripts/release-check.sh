@@ -21,14 +21,33 @@ if [[ -z "$previous_ref" ]]; then
   exit 2
 fi
 git rev-parse --verify "${previous_ref}^{commit}" >/dev/null
-for doc in README.md docs/quickstart.md; do
-  tags="$(grep -oE "ghcr\.io/ocnai/kebivo:[0-9]+\.[0-9]+\.[0-9]+" "$doc" | sort -u)"
+for doc in README.md docs/quickstart.md docs/self-hosting.md; do
+  tags="$(grep -oE "ghcr\.io/ocnai/kebivo:[0-9]+\.[0-9]+\.[0-9]+" "$doc" | sort -u || true)"
   if [[ "$tags" != "ghcr.io/ocnai/kebivo:$version" ]]; then
     echo "$doc must name only ghcr.io/ocnai/kebivo:$version; found: ${tags:-none}" >&2
     exit 2
   fi
+  pins="$(grep -oE "raw\.githubusercontent\.com/OCNAI/kebivo/[^/[:space:]]+" "$doc" | sort -u || true)"
+  if [[ -n "$pins" && "$pins" != "raw.githubusercontent.com/OCNAI/kebivo/v$version" ]]; then
+    echo "$doc must download files only from raw.githubusercontent.com/OCNAI/kebivo/v$version; found: $pins" >&2
+    exit 2
+  fi
 done
 
+bash scripts/changelog-gaps.sh "$previous_ref"
+if grep -qx '## Unreleased' CHANGELOG.md; then
+  echo "CHANGELOG.md still has ## Unreleased; rename it to ## $version — YYYY-MM-DD." >&2
+  exit 2
+fi
+top_heading="$(grep -m1 '^## ' CHANGELOG.md || true)"
+if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+   ! python3 -c 'from datetime import date; import sys; date.fromisoformat(sys.argv[1])' "${top_heading##* — }" >/dev/null 2>&1; then
+  echo "CHANGELOG.md must start with ## $version — a valid YYYY-MM-DD date; found: ${top_heading:-none}" >&2
+  exit 2
+fi
+
+# Version strings first: a missed one fails in seconds, not after make check.
+uv run pytest -q kebivo/tests/test_mcp_registry_metadata.py
 make check
 make audit
 revision="$(git rev-parse HEAD)"
@@ -47,6 +66,18 @@ label_mcp_name="$(docker image inspect "kebivo:$version" --format '{{index .Conf
 server_json="$(python3 -c 'import json; d = json.load(open("server.json")); print(d["name"], d["version"])')"
 if [[ "$server_json" != "$label_mcp_name $version" ]]; then
   echo "server.json ($server_json) does not match the image MCP label and release version." >&2
+  exit 1
+fi
+# Same pinned trivy as the weekly vulnerability watch (one pin, kept in that workflow).
+trivy="$(sed -n 's/^  TRIVY: *//p' .github/workflows/vulnerability-watch.yml)"
+if [[ -z "$trivy" ]]; then
+  echo 'No TRIVY image pin in .github/workflows/vulnerability-watch.yml.' >&2
+  exit 1
+fi
+if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$trivy" image --quiet \
+  --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --image-src docker \
+  "kebivo:$version"; then
+  echo 'Fixable HIGH or CRITICAL vulnerabilities in the image; see docs/releasing.md.' >&2
   exit 1
 fi
 bash scripts/first-run-check.sh "kebivo:$version"

@@ -4,6 +4,8 @@ import asyncio
 import json
 import socket
 import ssl
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -21,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from sqlalchemy import select
 
+import kebivo.destinations.smtp as smtp_module
 from kebivo.destinations.payload import payload_v1
 from kebivo.destinations.payload import test_payload as make_test_payload
 from kebivo.destinations.smtp import SmtpAdapter
@@ -172,7 +175,7 @@ def send(
 
 
 def parse(raw: bytes) -> Any:
-    return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[arg-type]
+    return BytesParser(policy=policy.default).parsebytes(raw)
 
 
 def test_falls_back_to_next_checked_address(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -278,6 +281,26 @@ def test_test_message() -> None:
     assert mail["Subject"].startswith("[TEST] [Knowledge Gap]")
     assert (
         mail.get_body(preferencelist=("plain",)).get_content().startswith("This is a test message")
+    )
+
+
+def test_reopened_message_wording() -> None:
+    handler = MailHandler()
+    with server(handler) as port:
+        new_message = payload()
+        assert send(new_message, config(port, "none")).outcome == "success"
+        reopened_message = {**new_message, "reopened": True}
+        assert send(reopened_message, config(port, "none")).outcome == "success"
+    new_mail, reopened_mail = (parse(raw) for raw in handler.messages)
+    assert new_mail["Subject"] == "[Knowledge Gap] Support <team> — Where is the guide?"
+    assert new_mail.get_body(preferencelist=("plain",)).get_content().startswith("Project:")
+    assert reopened_mail["Subject"] == (
+        "[Knowledge Gap] Came back after you resolved it — Support <team> — Where is the guide?"
+    )
+    assert (
+        reopened_mail.get_body(preferencelist=("plain",))
+        .get_content()
+        .startswith("Came back after you resolved it.\r\n")
     )
 
 
@@ -521,3 +544,21 @@ def test_smtp_destination_accepts_private_network_option(tmp_path: Path) -> None
         json={"allow_private_network": False},
     )
     assert turned_off.status_code == 422
+
+
+def test_stalled_resolver_fails_within_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+
+    def stalled(*args: Any, **kwargs: Any) -> Any:
+        release.wait(10)
+        raise socket.gaierror("stalled")
+
+    monkeypatch.setattr(socket, "getaddrinfo", stalled)
+    monkeypatch.setattr(smtp_module, "RESOLVE_TIMEOUT", 0.2)
+    started = time.monotonic()
+    try:
+        result = send(payload(), config(587, "none"))
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2
+    assert (result.outcome, result.category) == ("retryable", "smtp_transient")

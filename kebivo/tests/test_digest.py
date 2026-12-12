@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from kebivo import digest
 from kebivo.db import make_engine
 from kebivo.destinations import base
+from kebivo.destinations import routes as destination_routes
 from kebivo.destinations.base import REGISTRY, DeliveryResult
 from kebivo.destinations.smtp import _mail
 from kebivo.feedback.groups import associate, create_initial_group
@@ -30,11 +31,18 @@ from kebivo.models import (
     RoutingMatch,
     RoutingRule,
     RoutingRuleDestination,
-    now_utc,
 )
 from kebivo.settings import Settings
 from kebivo.tests.test_projects import make_client, write_headers
 from kebivo.worker.runner import Worker
+
+FIXED_NOW = datetime(2026, 11, 23, 10, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def fixed_digest_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(digest, "now_utc", lambda: FIXED_NOW)
+    monkeypatch.setattr(destination_routes, "now_utc", lambda: FIXED_NOW)
 
 
 def test_latest_slot_is_the_most_recent_weekday_hour() -> None:
@@ -65,11 +73,13 @@ class World:
     def __init__(self, path: Path) -> None:
         engine = make_engine(f"sqlite:///{path}")
         Base.metadata.create_all(engine)
-        self.factory: sessionmaker[Session] = sessionmaker(bind=engine, expire_on_commit=False)
+        self.factory: sessionmaker[Session] = sessionmaker(
+            bind=engine, autoflush=False, expire_on_commit=False
+        )
         self.settings = replace(
             Settings("test", "test", None, str(path)), public_url="https://kebivo.example"
         )
-        self.slot = digest.latest_slot(now_utc(), 0, 9)
+        self.slot = digest.latest_slot(FIXED_NOW, 0, 9)
         with self.factory() as db:
             self.destination = Destination(
                 name="Digest",
@@ -343,6 +353,38 @@ def test_status_change_alone_sends_a_digest(tmp_path: Path) -> None:
     assert message["resolved_count"] == 1
 
 
+def test_status_change_in_an_unrelated_project_is_not_summarized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    group = world.group(project, "Routed weeks ago", 3, timedelta(days=20))
+    with world.factory() as db:
+        unrelated = Project(name="Elsewhere", slug="elsewhere")
+        db.add(unrelated)
+        db.commit()
+        unrelated_id = unrelated.id
+    other = world.group(unrelated_id, "Never routed here", 2, timedelta(days=20))
+    world.route_all()
+    world.status(group, "open", "resolved", timedelta(hours=1))
+    world.status(other, "open", "resolved", timedelta(hours=1))
+    summarized: list[str] = []
+    summary = digest._summary
+
+    def spy(db: Session, destination_id: str, project_id: str, *args: Any) -> dict[str, Any]:
+        summarized.append(project_id)
+        return summary(db, destination_id, project_id, *args)
+
+    monkeypatch.setattr(digest, "_summary", spy)
+    with world.factory() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        assert digest.queue_due(db) == 1
+        db.commit()
+    assert summarized == [project]
+    [row] = world.digests()
+    assert row.project_id == project
+
+
 def test_slack_and_email_render_digest(monkeypatch: Any) -> None:
     message = digest.test_digest_payload()
     message["top_groups"][0]["url"] = "https://kebivo.example/inbox/groups/g"
@@ -394,7 +436,7 @@ def test_destination_api_schedules_digest(tmp_path: Path) -> None:
         assert destination is not None
         assert destination.digest_checked_through is not None
         assert destination.digest_checked_through.replace(tzinfo=None) == digest.latest_slot(
-            now_utc(), 4, 16
+            FIXED_NOW, 4, 16
         )
     for patch, field in (
         ({"digest_hour": 24}, "digest_hour"),

@@ -151,7 +151,7 @@ test('open a group and update its status; the filter survives a reload', async (
   await page.goto('/inbox');
   await page.getByText(question).first().click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText(question);
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await expect(page.locator('[aria-labelledby="occurrences-title"] article time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
   await expect(page.getByText('Time unavailable')).toHaveCount(0);
   const status = page.getByRole('group', { name: 'Status' });
@@ -167,7 +167,7 @@ test('open a group and update its status; the filter survives a reload', async (
   await expect(page.getByText('You changed: Added the answer to the FAQ').first()).toBeVisible();
   await page.reload();
   await expect(page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Resolved' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/^Resolved .*, no new occurrences since$/)).toBeVisible();
+  await expect(page.getByText(/^Resolved .*, no new reports since$/)).toBeVisible();
 
   await page.goto('/inbox');
   await page.getByRole('button', { name: /^Open \d/ }).click();
@@ -233,7 +233,7 @@ test('every page loads without console errors, exceptions or CSP violations', as
   await expect(page.getByRole('heading', { name: 'Connect an application' })).toBeVisible();
   await page.goto('/inbox');
   await page.getByText(billingQuestion).first().click();
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await page.waitForLoadState('networkidle');
   await collectCsp(page, problems);
   expect(problems.consoleErrors).toEqual([]);

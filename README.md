@@ -16,12 +16,12 @@ For developers who built their own support or docs chatbot. Your app reports eac
 [![Release](https://img.shields.io/github/v/release/OCNAI/kebivo?sort=semver)](https://github.com/OCNAI/kebivo/releases)
 [![Container image](https://img.shields.io/badge/image-ghcr.io%2Focnai%2Fkebivo-2496ED?logo=docker&logoColor=white)](https://github.com/OCNAI/kebivo/pkgs/container/kebivo)
 
-> **Status: 0.5.1.** Run the published image `ghcr.io/ocnai/kebivo:0.5.1` (`linux/amd64`, `linux/arm64`) or build it from this repository. Licensed under [Apache-2.0](LICENSE).
+> **Status: 0.6.0.** Run the published image `ghcr.io/ocnai/kebivo:0.6.0` (`linux/amd64`, `linux/arm64`) or build it from this repository. Licensed under [Apache-2.0](LICENSE).
 
 Try it with Docker and a free port 8000:
 
 ```sh
-docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.5.1
+docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.0
 ```
 
 Open the `Kebivo setup:` link printed in the terminal, create your administrator, and keep **Start with sample data** selected to see a filled inbox. The link expires after 60 minutes; restart for a new one. The named volume holds the generated keys as well as the database; see [key custody](docs/self-hosting.md#secrets-and-what-to-protect) before using real credentials.
@@ -42,6 +42,7 @@ When your chatbot cannot answer, you may never see the question. The same questi
 ## When to use Kebivo
 
 - Your assistant, chatbot or RAG app can identify an unanswered question and report it over REST or MCP.
+- Your bot rarely says "I don't know", so your app can also report a turn where search found no sources, or an answer your user rated thumbs-down. See [Report a thumbs-down](docs/report-from-your-app.md#report-a-thumbs-down).
 - You want to know whether a docs fix worked: a resolved question that comes back reopens, with a count of the new occurrences.
 - The same questions recur, and you need a grouped count and an inbox to prioritize them.
 - Different teams own different topics, so you need to route reports by project or tags to Slack, email or signed webhooks.
@@ -57,6 +58,7 @@ When your chatbot cannot answer, you may never see the question. The same questi
 - Questions that match exactly, ignoring case, extra whitespace, quote and dash styles, and trailing `?`, `!` or `.`, are grouped automatically. Per project, you can opt in to an LLM judge that groups paraphrases (OpenAI-compatible, Azure OpenAI or local providers such as Ollama and LM Studio) or to embeddings that group near-identical rewordings (Ollama or an OpenAI-compatible `/embeddings` endpoint). Both are off by default.
 - Triage reports in the inbox with search, filters, statuses, notes, tags, merge, split and deletion. Each group has a full history.
 - After you resolve a group, the inbox shows whether it stayed quiet or came back (**Reopened**, with the occurrences since). An optional note records what you changed, and the dashboard counts groups resolved and reopened in the last 7 days.
+- Each project shows when its last real report arrived (test events don't count). A resolved group says whether the project kept reporting since, so you can tell a fix that held from a bot that stopped reporting. Tokens show a warning in their last 7 days.
 - Any webhook, Slack or email destination can send a weekly digest instead of separate messages: the top five open groups and how many were resolved and reopened. A week with nothing to report sends nothing.
 - A separate read-only `gaps:read` token can list open gaps over REST (`GET /api/v1/groups`) or the MCP tool `list_open_gaps`. It returns only the question, count, dates, tags and status.
 - Run one container with one SQLite file. Startup migrations, online backup and checked restore, retention (on by default), JSON Lines export, and health checks are included.
@@ -89,7 +91,7 @@ You need Docker, Python 3 and a free port 8000. No account, cloud service or API
 **1. Start Kebivo.** Skip this step if you ran the command above. Keep the terminal open for the one-time setup link.
 
 ```sh
-docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.5.1
+docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.0
 ```
 
 Open the printed `Kebivo setup:` link, create an administrator with a password of at least 12 characters, and keep **Start with sample data** selected to see a filled inbox. If you mapped another host port, change `8000` in the link. The sample-data banner lets you remove the examples later.
@@ -109,6 +111,8 @@ curl -i http://127.0.0.1:8000/api/v1/feedback \
 ```
 
 Both responses are `202 Accepted` with distinct `event_id` values. Find **Do you ship to Canada?** from your **Shop assistant** project in the Inbox with **2 occurrences**. The row with 7 occurrences is labelled **Sample** and stays separate.
+
+The project page also shows **Received 2 reports**.
 
 To report misses from your own chatbot, follow [Report from your own app](docs/report-from-your-app.md).
 

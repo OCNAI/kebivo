@@ -378,7 +378,7 @@ def test_migration_0009_to_0010(tmp_path: Path) -> None:
 
     engine = make_engine(f"sqlite:///{path}")
     with engine.begin() as connection:
-        count_before = connection.execute(text("SELECT COUNT(*) FROM projects")).scalar_one()
+        count_before: int = connection.execute(text("SELECT COUNT(*) FROM projects")).scalar_one()
     engine.dispose()
     command.upgrade(config, "0010_llm_providers")
     engine = make_engine(f"sqlite:///{path}")

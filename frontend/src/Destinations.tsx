@@ -58,6 +58,14 @@ type Destination =
   | (DestinationBase & { type: "smtp"; config: SmtpConfig })
   | (DestinationBase & { type: "inbox"; config: InboxConfig });
 type DestinationKind = "webhook" | "slack" | "smtp";
+type UsageProject = { id: string; name: string; fallback_destination_id?: string | null; is_sample?: boolean; archived_at?: string | null };
+type UsageRule = { enabled: boolean; destination_ids: string[] };
+export function destinationIsUsed(destinationId: string, projects: UsageProject[], rulesByProject: Record<string, UsageRule[]>) {
+  return projects.some(project => !project.is_sample && !project.archived_at && (
+    project.fallback_destination_id === destinationId ||
+    (rulesByProject[project.id] ?? []).some(rule => rule.enabled && rule.destination_ids.includes(destinationId))
+  ));
+}
 type FormData = {
   name: string;
   type: string;
@@ -80,7 +88,7 @@ const WEEKDAYS = [
 ];
 const modeLabel = (mode: string) =>
   mode === "every_occurrence"
-    ? "Every occurrence"
+    ? "Every report"
     : mode === "weekly_digest"
       ? "Weekly digest"
       : "New groups only";
@@ -91,7 +99,7 @@ const scheduleLabel = (item: DestinationBase) =>
     ? ` (${WEEKDAYS[item.digest_weekday]} ${String(item.digest_hour).padStart(2, "0")}:00)`
     : "";
 
-export function Destinations() {
+export function Destinations({ navigate }: { navigate: (url: string) => void }) {
   const [items, setItems] = React.useState<Destination[]>([]);
   const [selected, setSelected] = React.useState<Destination | null>(null);
   const [creating, setCreating] = React.useState(false);
@@ -103,33 +111,63 @@ export function Destinations() {
   const [onceSecret, setOnceSecret] = React.useState("");
   const [privateConfirm, setPrivateConfirm] = React.useState(false);
   const [pendingPrivate, setPendingPrivate] = React.useState(false);
+  const [projects, setProjects] = React.useState<UsageProject[]>([]);
+  const [rulesByProject, setRulesByProject] = React.useState<Record<string, UsageRule[]>>({});
+  const [usageProjectId, setUsageProjectId] = React.useState("");
+  const [usageNotice, setUsageNotice] = React.useState("");
+  const [choosingUsageProject, setChoosingUsageProject] = React.useState(false);
+  const [usageBusy, setUsageBusy] = React.useState(false);
+  const [usageLoading, setUsageLoading] = React.useState(true);
+  const [usageReady, setUsageReady] = React.useState(false);
   const [tlsNone, setTlsNone] = React.useState(false);
   const [mode, setMode] = React.useState("new_groups_only");
   const [auth, setAuth] = React.useState("none");
   const formRef = React.useRef<HTMLFormElement>(null);
   const previousFocus = React.useRef<HTMLElement | null>(null);
   const dialogRef = React.useRef<HTMLElement>(null);
+  // A fallback save can finish after another destination has been opened.
+  const selectedId = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    selectedId.current = selected?.id;
+  }, [selected]);
+  // The prompt's buttons disappear when used, so focus moves to what replaces them.
+  const usageChoiceRef = React.useRef<HTMLElement | null>(null);
+  const usageNoticeRef = React.useRef<HTMLParagraphElement>(null);
+  React.useEffect(() => {
+    if (choosingUsageProject) usageChoiceRef.current?.focus();
+  }, [choosingUsageProject]);
+  React.useEffect(() => {
+    if (usageNotice && document.activeElement === document.body) usageNoticeRef.current?.focus();
+  }, [usageNotice]);
   React.useEffect(() => {
     if (privateConfirm)
       dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
   }, [privateConfirm]);
   const refresh = React.useCallback(async () => {
-    const result = await apiRequest<{ items: Destination[] }>("destinations");
-    setItems(result.items);
+    try {
+      const result = await apiRequest<{ items: Destination[] }>("destinations");
+      setItems(result.items ?? []);
+      let cursor: string | null = null;
+      const projectRows: UsageProject[] = [];
+      do {
+        const projectPage: { items: UsageProject[]; next_cursor: string | null } = await apiRequest(`projects?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        projectRows.push(...(projectPage.items ?? []));
+        cursor = projectPage.next_cursor;
+      } while (cursor);
+      const ruleEntries = await Promise.all(projectRows.map(async project => {
+        const response = await apiRequest<{ items: UsageRule[] }>(`projects/${project.id}/routing-rules`);
+        return [project.id, response.items ?? []] as const;
+      }));
+      setProjects(projectRows);
+      setRulesByProject(Object.fromEntries(ruleEntries));
+      setUsageReady(true);
+    } finally {
+      setUsageLoading(false);
+    }
   }, []);
   React.useEffect(() => {
-    let live = true;
-    apiRequest<{ items: Destination[] }>("destinations")
-      .then((result) => {
-        if (live) setItems(result.items);
-      })
-      .catch((e: unknown) => {
-        if (live) setError(message(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
+    refresh().catch((e: unknown) => setError(message(e)));
+  }, [refresh]);
   function startCreate(type: DestinationKind) {
     setPendingPrivate(false);
     setSelected(null);
@@ -142,6 +180,8 @@ export function Destinations() {
     setError("");
     setNotice("");
     setOnceSecret("");
+    setChoosingUsageProject(false);
+    setUsageNotice("");
   }
   async function edit(item: Destination) {
     setPendingPrivate(false);
@@ -157,6 +197,9 @@ export function Destinations() {
       setMode(fresh.delivery_mode);
       setNotice("");
       setOnceSecret("");
+      setUsageProjectId("");
+      setChoosingUsageProject(false);
+      setUsageNotice("");
     } catch (e) {
       setError(message(e));
     }
@@ -432,6 +475,40 @@ export function Destinations() {
     ) as HTMLInputElement | null;
     if (toggle) toggle.checked = true;
   }
+  async function assignFallback() {
+    if (!selected || !usageProjectId) return;
+    const showNotice = (text: string) => {
+      if (selectedId.current === selected.id) setUsageNotice(text);
+    };
+    setUsageBusy(true);
+    setError("");
+    setUsageNotice("");
+    try {
+      const current = await apiRequest<UsageProject>(`projects/${usageProjectId}`);
+      if (current.fallback_destination_id) {
+        setProjects(rows => rows.map(project => project.id === current.id ? current : project));
+        showNotice(`${current.name} already has a fallback destination.`);
+        return;
+      }
+      await apiRequest(`projects/${usageProjectId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ fallback_destination_id: selected.id }),
+      });
+      setProjects(rows => rows.map(project => project.id === usageProjectId ? { ...project, fallback_destination_id: selected.id } : project));
+      showNotice(`${current.name}'s reports will go here when no routing rule matches.`);
+      await refresh();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setUsageBusy(false);
+    }
+  }
+  // The built-in inbox lists every report without routing, and sample destinations never send.
+  const unused = (item: Destination) =>
+    usageReady && !item.is_system && !item.is_sample && !destinationIsUsed(item.id, projects, rulesByProject);
+  // `selected` keeps its old state after Enable/Disable in the table; `items` is refreshed.
+  const selectedEnabled = (items.find(item => item.id === selected?.id) ?? selected)?.enabled;
+  const selectableProjects = projects.filter(project => !project.is_sample && !project.archived_at);
   return (
     <main className="dashboard-main">
       <section className="dashboard" aria-labelledby="destinations-title">
@@ -464,6 +541,7 @@ export function Destinations() {
             {error}
           </p>
         )}
+        {usageLoading && <p role="status" className="subtle">Checking where destinations are used…</p>}
         <p role="status" className="notice">
           {notice}
         </p>
@@ -492,6 +570,7 @@ export function Destinations() {
                       {item.is_system && (
                         <small className="system-mark">System inbox</small>
                       )}
+                      {unused(item) && <small>Nothing is sent here yet</small>}
                     </th>
                     <td>
                       {item.type === "webhook"
@@ -514,6 +593,7 @@ export function Destinations() {
                     </td>
                     <td>
                       <div className="button-row">
+                        <button className="text-button" onClick={() => { setSelected(item); setCreating(false); setUsageProjectId(""); setChoosingUsageProject(false); setUsageNotice(""); }}>View</button>
                         {item.is_system ? (
                           <button
                             className="text-button"
@@ -568,12 +648,14 @@ export function Destinations() {
             <div className="panel-heading">
               <h2 id="detail-title">{selected.name} {selected.is_sample && <SampleBadge />}</h2>
               <div className="button-row">
-                <button
-                  className="quiet-button"
-                  onClick={() => void edit(selected)}
-                >
-                  Edit
-                </button>
+                {!selected.is_system && (
+                  <button
+                    className="quiet-button"
+                    onClick={() => void edit(selected)}
+                  >
+                    Edit
+                  </button>
+                )}
                 {selected.type === "webhook" && selected.config.signing && (
                   <button
                     className="quiet-button"
@@ -590,7 +672,35 @@ export function Destinations() {
                 : selected.type.toUpperCase()}{" "}
               · {modeLabel(selected.delivery_mode)}
               {scheduleLabel(selected)}
+              {!selectedEnabled && " · Disabled"}
             </p>
+            {(unused(selected) || Boolean(usageNotice)) && (
+              <div className="empty-card unused-destination" role="group" aria-labelledby="unused-destination-title">
+                <h3 id="unused-destination-title">{unused(selected) ? "Nothing is sent here yet" : "Reports are routed here"}</h3>
+                <p>{unused(selected) ? "Choose a project to use this destination as its fallback. It will receive reports when no routing rule matches." : "This destination is used by a project's routing."}</p>
+                {unused(selected) && (!selectedEnabled ? (
+                  <p className="inline-note">Enable this destination first.</p>
+                ) : !choosingUsageProject ? (
+                  <button onClick={() => { setChoosingUsageProject(true); setUsageProjectId(""); setUsageNotice(""); }}>Send a project's reports here</button>
+                ) : !selectableProjects.length ? (
+                  <p className="inline-note" tabIndex={-1} ref={node => { usageChoiceRef.current = node; }}>Create a project on the Dashboard first.</p>
+                ) : (
+                  <div className="destination-project-choice">
+                    <label htmlFor="destination-project">Project</label>
+                    <select id="destination-project" ref={node => { usageChoiceRef.current = node; }} value={usageProjectId} onChange={event => { setUsageProjectId(event.target.value); setUsageNotice(""); }}>
+                      <option value="">Choose a project</option>
+                      {selectableProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                    </select>
+                    {usageProjectId && projects.find(project => project.id === usageProjectId)?.fallback_destination_id ? (
+                      <p className="inline-note">This project already has a fallback destination. <a href={`/?project=${encodeURIComponent(usageProjectId)}#routing`} onClick={event => { event.preventDefault(); navigate(`/?project=${encodeURIComponent(usageProjectId)}#routing`); }}>Open this project's routing</a></p>
+                    ) : (
+                      <button disabled={!usageProjectId || usageBusy} onClick={() => void assignFallback()}>{usageBusy ? "Saving…" : "Use as fallback destination"}</button>
+                    )}
+                  </div>
+                ))}
+                {usageNotice && <p role="status" className="inline-note" tabIndex={-1} ref={usageNoticeRef}>{usageNotice}</p>}
+              </div>
+            )}
             {selected.is_sample && <p id="sample-destination-help" className="subtle">Sample destinations never send requests, even if you change the URL.</p>}
             {!selected.is_system && (
               <div className="button-row">
@@ -664,10 +774,10 @@ export function Destinations() {
                 onChange={(e) => setMode(e.target.value)}
               >
                 <option value="new_groups_only">New groups only</option>
-                <option value="every_occurrence">Every occurrence</option>
+                <option value="every_occurrence">Every report</option>
                 <option value="weekly_digest">Weekly digest</option>
               </select>
-              <p className="help-text">New groups only sends for new or reopened groups; every occurrence sends each report. Reopening a group sends a new notification in either mode. Weekly digest sends one message a week with the top open groups instead.</p>
+              <p className="help-text">New groups only sends for new or reopened groups. Every report sends an individual notification. Reopening a group sends a new notification in either mode. Weekly digest sends one message a week with the top open groups instead.</p>
               {mode === "weekly_digest" && (
                 <>
                   <label htmlFor="digest_weekday">Digest day</label>
@@ -696,7 +806,7 @@ export function Destinations() {
                     ))}
                   </select>
                   <p id="digest-hour-help" className="help-text">
-                    Server time. Weeks with nothing to report send nothing.
+                    Server time: UTC unless the container sets TZ. Weeks with nothing to report send nothing.
                   </p>
                   {fields.digest_weekday && (
                     <small className="field-error">{fields.digest_weekday}</small>

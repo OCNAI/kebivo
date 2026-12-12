@@ -29,7 +29,7 @@ curl -fsS http://127.0.0.1:8000/health/ready
 docker compose exec app python -m kebivo.cli bootstrap --email admin@example.org
 ```
 
-`--wait` (Docker Compose v2.1.1 or later) returns once the healthcheck passes, after migrations finish. Readiness returns `"status":"ok"` with `"database":"ok","search":"ok","worker":"ok"` once migrations are done. The last command prompts for the administrator password. Then open <http://127.0.0.1:8000/> and sign in. The [README quickstart](../README.md#quickstart) continues from here to the first feedback event.
+`--wait` (Docker Compose v2.1.1 or later) returns once the healthcheck passes, after migrations finish. Readiness returns `"status":"ok"` with `"database":"ok","search":"ok","worker":"ok"` once migrations are done. The last command prompts for the administrator password; for a `docker run` install, use `docker exec -it kebivo python -m kebivo.cli bootstrap --email admin@example.org`. Then open <http://127.0.0.1:8000/> and sign in. The [README quickstart](../README.md#quickstart) continues from here to the first feedback event.
 
 Compose runs only the `app` service. It builds the image `kebivo:local`, stores SQLite at `/data/app.sqlite3` in the named volume `app-data`, publishes the port on `127.0.0.1` only, probes `/health/ready` every 2 seconds for the first minute and every 30 seconds after that, and restarts the container unless you stop it. The image has the same readiness healthcheck for plain `docker run`; Compose keeps its explicit check so the service uses these settings even with an image override. `docker ps` shows `(healthy)` after the first successful probe, usually within a few seconds of migrations finishing. The fast start-up probing needs Docker Engine 25 or newer; older engines ignore it and wait for the 30-second interval. The container runs as an unprivileged user (UID 10001).
 
@@ -75,7 +75,7 @@ A wrong-origin 403 lists configured `ALLOWED_ORIGINS` when set. With an empty li
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `APP_BIND_ADDRESS`, `APP_PORT` | `127.0.0.1`, `8000` | Compose only: the host address and port. Keep loopback behind a reverse proxy. |
-| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs whose `X-Forwarded-For` is used for client-IP rate limits. Forwarded headers from other peers are ignored. |
+| `TRUSTED_PROXY_IPS` | Empty | Comma-separated proxy peer IPs (single addresses, not ranges) whose `X-Forwarded-For` is used for client-IP login and rate limits. Forwarded headers from other peers are ignored. If `ALLOWED_ORIGINS` has a public `https://` origin and this is empty, the log and **Settings** warn that every client shares one address, so one client's failed logins can lock out the rest. |
 | `MCP_ENABLED` | `true` | `false` removes `/mcp` at startup. |
 | `MCP_ALLOWED_HOSTS` | Empty | Extra `host` or `host:port` values accepted in the MCP `Host` header. Loopback and hosts from `ALLOWED_ORIGINS` are always allowed. |
 
@@ -121,6 +121,7 @@ Values are whole days from 1 to 36500; `0` turns off automatic deletion for that
 | `APP_ENV` | `production` in the image | `development`, `test` or `production`. Production enforces the key and origin rules. |
 | `DATABASE_URL` | `sqlite:////data/app.sqlite3` | Must be a SQLite file URL; SQLite URI mode (`uri=true`) is unsupported. Compose fixes it to the volume. |
 | `DATABASE_PATH` | From `DATABASE_URL` | Optional. If you set it, it must name the same file as `DATABASE_URL`, or startup stops. Prefer setting only `DATABASE_URL`. |
+| `KEBIVO_SECRETS_FILE` | `/data/kebivo-secrets.env` in the image | Where the image keeps generated keys. On a fresh volume with `SECRET_KEY` or `ENCRYPTION_KEY` unset, startup writes the missing ones here (mode 0600), then reads them from this file on every start. An environment key that differs from the file stops startup. Set it empty to turn this off and pass both keys yourself. |
 | `DISPLAY_NAME` | `Kebivo` | Backend display name (the OpenAPI title). The UI name comes from `config/project.json` at build time. |
 
 Compose passes only the variables listed in `compose.yaml`. Restart the container after changing `.env`: `docker compose up -d`.
@@ -131,15 +132,30 @@ There is exactly one administrator and no public signup. Create it from a truste
 
 ```sh
 docker compose exec app python -m kebivo.cli bootstrap --email admin@example.org
+# Started with docker run? Use the container name and -it, so the prompt has a terminal:
+docker exec -it kebivo python -m kebivo.cli bootstrap --email admin@example.org
 ```
 
-Sessions last eight hours with a 30-minute idle timeout, use an `HttpOnly`, `SameSite=Lax` cookie (Secure over HTTPS), and store only a digest of the session token. Five failed logins within 15 minutes, for the same e-mail or from the same IP address, return `429` even for the correct password. Cookie-authenticated writes need the configured `Origin` and the session's `X-CSRF-Token`.
+Sessions last eight hours with a 30-minute idle timeout, use an `HttpOnly`, `SameSite=Lax` cookie (Secure over HTTPS), and store only a digest of the session token. Cookie-authenticated writes need the configured `Origin` and the session's `X-CSRF-Token`.
 
-To reset a lost password, or to get back in while failed attempts from someone else keep the login throttled (this signs out every session and clears the login throttle):
+Failed logins are throttled over a 15-minute window. Throttled requests return `429` with a `Retry-After` header, even for the correct password, and the sign-in page shows the wait.
+
+- Five failures for one e-mail from one IP address lock that e-mail on that address only. The same account can still sign in from another address.
+- Twenty failures from one IP address, for any e-mails, lock that address.
+- For login limits, IPv6 addresses in the same `/64` share one address bucket; IPv4 addresses are counted individually.
+- After ten failures for one e-mail from all addresses, each further attempt waits after the last failure: 1 second, doubling up to 60 seconds. This slows guessing from many addresses to about one attempt a minute. An address that signed in to that e-mail in the last 30 days skips this delay, but not the two locks above. So an attacker with many addresses can still make the administrator wait at a new address, but not at the one they usually sign in from.
+
+Behind a proxy, set `TRUSTED_PROXY_IPS`. If it is unset, every client shares the proxy's address, so one client's failed logins can lock everyone out.
+
+To reset a lost password, or to get back in while failed attempts keep your address throttled (this signs out every session and clears the login throttle):
 
 ```sh
 docker compose exec app python -m kebivo.cli reset-password --email admin@example.org
+# Started with docker run:
+docker exec -it kebivo python -m kebivo.cli reset-password --email admin@example.org
 ```
+
+Without `-it` the command stops with "Run with docker exec -it (needs a terminal), or use --password-stdin".
 
 ## Reverse proxy and TLS
 
@@ -158,6 +174,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $remote_addr;
     }
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
 }
 ```
 
@@ -166,10 +184,20 @@ Then:
 - Redirect HTTP to HTTPS.
 - Set `ALLOWED_ORIGINS=https://feedback.example.org`.
 - Set `TRUSTED_PROXY_IPS` to the proxy's peer address as the container sees it. With the proxy on the host and Docker's default bridge this is the bridge gateway, for example `172.17.0.1` (see `docker network inspect` for the Compose network's gateway).
-- Make the proxy **replace** `X-Forwarded-For` with the client address, as above.
+- List every proxy hop in `TRUSTED_PROXY_IPS`; proxies that append to `X-Forwarded-For` are supported. Each entry is a single address; ranges such as `10.0.0.0/8` are not supported. `10.0.0.5` also matches a proxy that connects as `::ffff:10.0.0.5`.
 - Keep the `Authorization` header and the original `Host` for `/mcp`. Because the host in `ALLOWED_ORIGINS` is already allowed for MCP, this setup needs no `MCP_ALLOWED_HOSTS`. If the public URL has a non-default port, include it.
 
-Caddy, Traefik or a cloud load balancer work the same way: TLS at the edge, the original `Host`, a replaced `X-Forwarded-For`, and the proxy in `TRUSTED_PROXY_IPS`.
+Caddy, Traefik or a cloud load balancer with a fixed address work the same way: TLS at the edge, the original `Host`, and every proxy hop in `TRUSTED_PROXY_IPS`. `TRUSTED_PROXY_IPS` takes single addresses only, so a CDN whose edges use many addresses can't be listed. Behind one, Kebivo sees the CDN edge as the client, and clients that reach Kebivo through the same edge share its login and rate limits. Check **Your address as Kebivo sees it** in **Settings**.
+
+### No certificate? Use a tunnel
+
+Production Kebivo refuses a plain `http://` origin other than loopback, such as `http://192.168.1.20:8000`, because the session cookie and password would cross the network unencrypted. Without a certificate, reach the server through an SSH or VPN tunnel and use the loopback address instead. From your computer:
+
+```sh
+ssh -N -L 8000:127.0.0.1:8000 you@192.168.1.20
+```
+
+Leave it running and open `http://127.0.0.1:8000`, including the setup link from the logs. The tunnel needs no `ALLOWED_ORIGINS`. If you already set `ALLOWED_ORIGINS`, add `http://127.0.0.1:8000` to it. If local port 8000 is taken, pick another, such as `-L 8080:127.0.0.1:8000`, and open that port; the setup link then needs the same port change. Over a VPN such as WireGuard or Tailscale, run the same command against the server's VPN address.
 
 ## Secrets and what to protect
 
@@ -189,7 +217,7 @@ To move a one-command install to managed keys, copy its existing key file before
 docker stop kebivo
 docker rm kebivo
 docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data \
-  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.5.1
+  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.6.0
 ```
 
 After verifying the restart and a database-only backup, keep `kebivo.env` in your managed secret storage. To make a whole-volume copy independent of the keys, remove `/data/kebivo-secrets.env` from the volume only after confirming the env file supplies **both** keys on restart. If an environment key is omitted, the remaining file key is still used. If the environment sets a key to a different value from the one in `/data/kebivo-secrets.env`, the container refuses to start and names the variable. To change a key on purpose, delete that line from the file first.
@@ -230,7 +258,7 @@ Restore the matching `.env` before `docker compose up -d app`. For a one-command
 
 Migrations are versioned and run automatically before the server starts. All pending migrations run in one transaction: if one fails, startup stops and the database stays at its previous version, so the previous image still starts on it.
 
-Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest one, logs its path in one line, and does not migrate if the copy fails. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2).
+Before it migrates, the container saves a checked copy of the database next to it, as `/data/pre-upgrade-<old revision>.sqlite3`, named after the migration the database was at (for example `pre-upgrade-0018_star_prompt_dismissal.sqlite3`). It keeps only the latest automatic copy, logs its path in one line, and does not migrate if the copy fails. Allow about twice the database size in free space while it backs up; a start removes temporary backup files left by an interrupted backup. A start that has nothing to migrate makes no copy, and neither does an older image on a database from a newer release; that start stops without touching the database or the copy. The copy is on the same volume and has no keys, so it does not replace your own backups (step 2). It holds everything the database held at that moment, and retention and deletes don't touch it: delete `/data/pre-upgrade-*.sqlite3` once the new version works.
 
 Only one Kebivo can use a data volume at a time. The container holds a lock on `/data/.kebivo.lock` while it runs; a second container on the same volume exits with `Another Kebivo is already using /data; stop it first`, and the first keeps serving. Stop the old container before starting the new one.
 
@@ -244,13 +272,13 @@ docker exec kebivo python -m scripts.sqlite_maintenance backup > "$backup_file"
 docker cp kebivo:/data/kebivo-secrets.env ./kebivo.env && chmod 600 ./kebivo.env
 ```
 
-After the backup succeeds, replace `0.5.1` below with the release tag you are upgrading to (shown here for a 0.5.0 install), then pull and start that image with the same named volume:
+After the backup succeeds, replace `0.6.0` below with the release tag you are upgrading to (shown here for a 0.5.1 install), then pull and start that image with the same named volume:
 
 ```sh
-docker pull ghcr.io/ocnai/kebivo:0.5.1
+docker pull ghcr.io/ocnai/kebivo:0.6.0
 docker stop kebivo && docker rm kebivo
 docker run -d --name kebivo -p 127.0.0.1:8000:8000 \
-  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.5.1
+  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.0
 curl --retry 30 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
 docker exec kebivo python -m kebivo.cli version
 ```
@@ -259,17 +287,22 @@ The `kebivo-data` volume carries the database and key file into the new containe
 
 1. Read [`CHANGELOG.md`](../CHANGELOG.md) for configuration changes.
 2. Take a backup (above) and keep `.env` or the one-command volume's key file separately.
-3. Update the source and rebuild:
+3. Update the source and rebuild. `--pull --no-cache` fetches the current base image and Debian security updates instead of reusing cached layers:
 
    ```sh
    git pull
-   docker compose up --build -d --wait
+   docker compose build --pull --no-cache
+   docker compose up -d --wait
    curl -fsS http://127.0.0.1:8000/health/ready
    ```
 
 4. Check the version in **Settings** or with `docker compose exec app python -m kebivo.cli version`.
 
 The data volume survives the rebuild. To go back, restore the backup you took and check out the matching source; migration downgrades can drop data and are not an upgrade path. Release maintainers verify each version with an image-to-image upgrade check on a populated volume (see [releasing](releasing.md)).
+
+**Trusted proxies from 0.6.0:** Kebivo uses the rightmost `X-Forwarded-For` address that isn't in `TRUSTED_PROXY_IPS`. With two proxy hops, such as a CDN in front of Nginx, and only Nginx listed, clients that come through the same CDN edge now share its address for login and rate limits, and no warning appears. After upgrading behind a proxy, open **Settings** and check that **Your address as Kebivo sees it** is your own.
+
+**Webhook payload 1.1 from 0.6.0 (breaking for strict receivers):** Webhook deliveries now send `schema_version` `"1.1"` with an optional top-level boolean `reopened` and two new optional `feedback` fields, `conversation_id` and `source_event_id`. A receiver that validates against the 0.5.x schema, which accepts only `"1.0"` and no extra fields, rejects every delivery, and those deliveries retry and then fail. Before you upgrade, make the receiver accept `"1.1"`, `reopened` and the two `feedback` fields, or validate with the new [payload schema](webhook-payload.schema.json), which accepts both versions. Your receiver also starts getting each report's `conversation_id` and `source_event_id` exactly as your app sent them, including on deliveries still pending from 0.5.x, so check what you put in them (a phone number or email address, for example) before you upgrade; there is no setting to leave them out.
 
 **Browser login change from 0.3.0:** An install with `ALLOWED_ORIGINS` empty previously refused every browser login. It now permits a valid administrator login from an HTTP loopback origin only when the browser origin exactly matches the request host and port. Set `ALLOWED_ORIGINS` explicitly if you need access through a proxy; an empty value still rejects public origins and a different local port. With it empty, the origin check stops other websites, not other hosts, so keep the port bound to `127.0.0.1`.
 
@@ -292,12 +325,13 @@ If the host or a backup may be compromised, rotate all of the above: tokens, adm
 | --- | --- |
 | Container exits at startup | `docker compose logs app` or `docker logs kebivo`. The message names the invalid variable (for example a short `SECRET_KEY` or missing `ENCRYPTION_KEY`) or the failed migration. For an existing database, restore its original key file or pass the matching keys; startup will not mint replacements. |
 | `docker compose up` says `Set SECRET_KEY ...` | The variable is missing from `.env`. |
-| Sign-in fails with a forbidden error | With `ALLOWED_ORIGINS` set, the URL must match an entry exactly, including scheme and port. When empty, use HTTP loopback with the same host and port as the request; set `ALLOWED_ORIGINS` for a proxy or other origin. |
+| Sign-in fails with a forbidden error | With `ALLOWED_ORIGINS` set, the URL must match an entry exactly, including scheme and port. When empty, use HTTP loopback with the same host and port as the request. From another machine, use an [HTTPS proxy](#reverse-proxy-and-tls) or an [SSH tunnel](#no-certificate-use-a-tunnel). |
 | Setup link expired or missing | Check `docker logs kebivo`. A link prints only while no administrator exists; restart for a new 60-minute link. Change `8000` in it if you remapped the host port. |
 | `/health/ready` returns `503` | `"database":"unavailable"`: the volume or file is not readable. `"search":"unavailable"`: the search index failed to start. `"worker":"stopped"`: the worker crashed; check the logs and restart. `"worker":"disabled"` with status `ok` only means `WORKER_ENABLED=false`. |
 | `/health/ready` shows a rising `routing_backlog.pending_count` | Routing jobs are waiting. `oldest_pending_age_seconds` shows how long the oldest has waited. A growing queue with `worker: ok` means the worker is running but intake exceeds its processing rate; a stopped worker returns 503. Queued work alone does not fail readiness. Both backlog fields may be `null` if the short read-only metrics query fails; the separate database probe still determines database readiness. |
 | Port 8000 is in use | Set `APP_PORT` in `.env` and use that port in your URLs and `ALLOWED_ORIGINS`. |
 | Rate limits hit everyone at once behind a proxy | `TRUSTED_PROXY_IPS` is not set, so every request appears to come from the proxy. |
+| Startup says `Production ALLOWED_ORIGINS must use HTTPS except loopback` | An `http://` origin other than loopback is listed. Use an [HTTPS proxy](#reverse-proxy-and-tls) or an [SSH tunnel](#no-certificate-use-a-tunnel). |
 | MCP returns `421` | The `Host` the client uses is not in `ALLOWED_ORIGINS` or `MCP_ALLOWED_HOSTS`, or the proxy does not forward the original `Host`. |
 | A webhook or provider is rejected as unsafe | Private, loopback and metadata addresses are blocked unless the destination or provider opts into private networks; metadata addresses are always blocked. |
 | Deliveries stay `retry_scheduled` | Open `/deliveries` for the attempt error. Fix the receiver; retries continue on schedule, or use **Retry** after a final failure. |
@@ -310,16 +344,29 @@ Report security problems as described in [`SECURITY.md`](../SECURITY.md), not in
 
 The container exits and the log ends with a line that names the problem. For example:
 
-- `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`, or `SettingsError: DATABASE_URL must use SQLite for this application phase` when the keys are already set: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
-- `SettingsError: Cannot write secrets file as uid 10001; set SECRET_KEY and ENCRYPTION_KEY`: the one-command image could not create `/data/kebivo-secrets.env` because the mounted directory is not writable by the container user. Make it writable (for a bind mount, `sudo chown 10001:10001 <host directory>`), or pass both keys with `--env-file`.
+- `SettingsError: DATABASE_URL must be a SQLite URL, such as sqlite:////data/app.sqlite3`: Kebivo stores data only in SQLite. Remove `DATABASE_URL` from your `docker run -e` options or env file, or set it to `sqlite:////data/app.sqlite3`. Compose already sets it.
+- `Cannot write to /data as uid 10001. Fix: …`: see [Data directory not writable](#data-directory-not-writable).
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
+- `This database was written by a newer Kebivo (revision …)`: you started an older image on a database a newer release migrated. Start that release again (best, since it keeps everything), or restore the `/data/pre-upgrade-*.sqlite3` copy the message names, which loses anything written since that upgrade. Without a copy it says to restore a backup. Startup changed nothing.
+- `Permission denied: '/data/.kebivo.lock'`: Kebivo cannot open the instance lock on the data volume, usually because files in it belong to another user such as root. Give uid 10001 ownership of the volume and its files, for example `sudo chown -R 10001:10001 <host directory>`, and start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
+
+### Data directory not writable
+
+Kebivo runs as uid 10001 and stores everything in `/data`. If it can't write there, the container exits with `Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart`, whether the keys are generated or supplied. If the directory stops being writable while Kebivo runs, `/health/ready` returns 503 with `"database": "not_writable"` and the log shows the same line once. This usually means a bind mount owned by root, or a volume mounted read-only:
+
+```sh
+sudo chown -R 10001:10001 /srv/kebivo   # the host directory you mount at /data
+docker run ... -v /srv/kebivo:/data ... # no :ro
+```
+
+Then start the container again.
 
 ## Intake capacity check
 
 The 0.2.0 one-host observation used 4 CPU cores, 7.6 GiB RAM, 10,000 reports, 8 concurrent writers, and a load generator on the same host. It saw 9 SQLite lock HTTP 500s, p95 response time 1.1 seconds, and a 5.2-second maximum. A 12,000-job routing queue drained at roughly 24–30 jobs per second. These are observations from one host, not capacity guarantees. Keep the database on local storage and watch `routing_backlog` during bursts. Increase host capacity or reduce intake if the pending age keeps growing; SQLite still has one writer, and a sustained overload may return retryable 503s.
 
-`/health/ready` is public. Its aggregate queue count and oldest age reveal approximate intake and routing activity; restrict access at your proxy if that information is sensitive. Under pool or writer contention, feedback requests return `503 storage_busy` with `Retry-After: 1` after a bounded wait. A `202` is the only acceptance confirmation. Retry `503` with the same idempotency key. Admin test events also return retryable `503` under storage contention, but they do not support idempotency keys, so a retry after an uncertain network result may create another test event.
+`/health/ready` is public. Its aggregate queue count and oldest age reveal approximate intake and routing activity; restrict access at your proxy if that information is sensitive. Under pool or writer contention, feedback requests return `503 storage_busy` with `Retry-After: 1` after a bounded wait. A `202` is the only acceptance confirmation. Retry `503` with the same idempotency key. Admin test events also return retryable `503` under storage contention, but they do not support idempotency keys, so a retry after an uncertain network result may create another test event. If the `/data` volume fills up, reports return `507 storage_full` and nothing is stored; earlier reports stay intact. Free space, then retry with the same key and take a backup.
 
 In a disposable worker-enabled run with rate limits raised, 1,000 reports at 8 writers returned 1,000 `202` (p95 0.655 s, maximum 3.065 s). At 32 writers, 999 returned `202` and one returned retryable `503`; 999 persisted, p95 was 1.761 s, and the maximum was 3.459 s. There were no `500` or network errors. These are same-host observations, not capacity guarantees.
 

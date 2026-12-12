@@ -3,17 +3,20 @@
 // `node` and execute every snippet against a running server.
 export type FeedbackKind = 'knowledge_gap' | 'knowledge_correction';
 
-export const SAMPLE_QUESTION = 'How do I reset my corporate VPN?';
-export const SAMPLE_IDEMPOTENCY_KEY = 'vpn-question-001';
+export const SAMPLE_QUESTION = 'Do you ship to Mexico?';
 export const TOKEN_PLACEHOLDER = '<PROJECT_TOKEN>';
 
 export function sampleBody(kind: FeedbackKind): Record<string, unknown> {
   return {
     event_type: kind,
     question: SAMPLE_QUESTION,
-    tags: ['it'],
+    tags: ['shipping'],
+    previous_answer: 'We currently ship to the United States and Canada.',
+    context: 'The customer is asking about international shipping availability.',
+    conversation_id: 'order-support-001',
+    metadata: { retrieval_top_score: 0.41 },
     ...(kind === 'knowledge_correction'
-      ? { correction: 'Use the account recovery page.', source_reference: 'https://example.org/help' }
+      ? { correction: 'We ship to Mexico from December.', source_reference: 'https://example.org/shipping' }
       : {}),
   };
 }
@@ -26,8 +29,7 @@ export function restSnippets(origin: string, kind: FeedbackKind): Record<'JSON' 
     cURL: `curl -i ${endpoint} \\
   -H "Authorization: Bearer $KEBIVO_TOKEN" \\
   -H 'Content-Type: application/json' \\
-  -H 'Idempotency-Key: ${SAMPLE_IDEMPOTENCY_KEY}' \\
-  --data '${body}'`,
+  --data '${JSON.stringify(sampleBody(kind), null, 2)}'`,
     Python: `import json, os, urllib.request
 
 url = os.environ.get("KEBIVO_URL", "${origin}").rstrip("/") + "/api/v1/feedback"
@@ -35,7 +37,6 @@ body = ${body}
 request = urllib.request.Request(url, json.dumps(body).encode(), headers={
     "Authorization": "Bearer " + os.environ["KEBIVO_TOKEN"],
     "Content-Type": "application/json",
-    "Idempotency-Key": "${SAMPLE_IDEMPOTENCY_KEY}",
 })
 with urllib.request.urlopen(request) as response:
     print(response.status, response.read().decode())`,
@@ -44,7 +45,6 @@ with urllib.request.urlopen(request) as response:
   headers: {
     "Authorization": \`Bearer \${process.env.KEBIVO_TOKEN}\`,
     "Content-Type": "application/json",
-    "Idempotency-Key": "${SAMPLE_IDEMPOTENCY_KEY}",
   },
   body: JSON.stringify(${body}),
 });

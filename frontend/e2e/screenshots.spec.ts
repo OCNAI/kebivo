@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, setLlmScenario, signIn } from './helpers';
@@ -67,7 +67,7 @@ test('00 first-run setup with the built-in sample data', async ({ browser, baseU
 
   // The sample Canada group as someone closing it out sees it, on a laptop and a phone.
   await shopRows.first().getByRole('link').first().click();
-  await expect(hero.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(hero.getByRole('heading', { name: 'Reports' })).toBeVisible();
   const groupUrl = hero.url();
   mkdirSync(path.resolve(process.cwd(), '../artifacts/group-detail'), { recursive: true });
   for (const [width, height] of [[390, 844], [1280, 800]]) {
@@ -75,7 +75,7 @@ test('00 first-run setup with the built-in sample data', async ({ browser, baseU
     await signIn(viewer);
     await expect(viewer.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
     await viewer.goto(groupUrl);
-    await expect(viewer.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+    await expect(viewer.getByRole('heading', { name: 'Reports' })).toBeVisible();
     await viewer.waitForLoadState('networkidle');
     const out = (suffix: string) => path.resolve(process.cwd(), `../artifacts/group-detail/canada-${width}x${height}${suffix}.png`);
     await viewer.screenshot({ path: out('') });
@@ -132,7 +132,7 @@ test('02 inbox default filters', async () => {
 
 test('03 group detail', async () => {
   await page.goto(`/inbox/groups/${data.hrGroupId}`);
-  await expect(page.getByRole('heading', { name: 'Occurrences' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
   await shot('03-group-detail.png', undefined, true);
 });
 
@@ -168,6 +168,9 @@ test('07 deliveries with an opened failed delivery', async () => {
 test('08 settings', async () => {
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Data retention' })).toBeVisible();
+  // Screenshots are taken after the release bump, so Settings must show the pyproject version.
+  const version = readFileSync(path.resolve(process.cwd(), '../pyproject.toml'), 'utf8').match(/^version = "(.+)"$/m)?.[1];
+  await expect(page.locator('dt', { hasText: 'Version' }).locator('xpath=following-sibling::dd')).toHaveText(version ?? 'missing');
   await shot('08-settings.png');
 });
 

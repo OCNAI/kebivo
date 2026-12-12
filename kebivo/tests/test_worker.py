@@ -61,7 +61,7 @@ def locked() -> OperationalError:
 def setup_worker(path: Path) -> tuple[Worker, sessionmaker[Session], str, str]:
     engine = make_engine(f"sqlite:///{path}")
     Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as db:
         project = Project(name="Project", slug="project")
         destination = Destination(name="Fake", type="inbox", config_json='{"timeout_seconds":2}')

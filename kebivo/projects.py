@@ -10,25 +10,30 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from kebivo.admin_feedback import _iso_utc
 from kebivo.admin_groups import _reject_bearer
 from kebivo.auth import AdminAuth, _peer_ip
-from kebivo.feedback.ingest import RateLimited, StorageBusy, ingest
+from kebivo.errors import STORAGE_FULL_MESSAGE, error_response
+from kebivo.feedback.ingest import RateLimited, StorageBusy, StorageFull, ingest
 from kebivo.feedback.tags import normalize_tag_v1
 from kebivo.models import (
     AdminUser,
+    ApiToken,
     AuditEvent,
     Destination,
     EmbeddingBackfill,
+    FeedbackEvent,
     FeedbackGroupMember,
     LlmProviderConfig,
     Project,
     Tag,
     now_utc,
 )
+from kebivo.star_prompt import is_test_event
 from kebivo.tokens import GAP_SCOPE, ProjectTokenPrincipal
 
 SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$")
@@ -37,6 +42,9 @@ EMBEDDING_SIMILARITY_DEFAULT = 0.93
 EMBEDDING_MAX_SCAN_DEFAULT = 2000
 EMBEDDING_MAX_SCAN_CAP = 5000
 MAX_PAGE_SIZE = 100
+
+
+PROJECT_NOT_FOUND_HINT = "List projects with GET /api/v1/projects and use an id from there."
 
 
 class ProjectAPIError(Exception):
@@ -256,6 +264,19 @@ def _encode_cursor(project: Project) -> str:
     return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
 
 
+def _last_real_report_at(project: Project, db: Session) -> str | None:
+    """When the project last received a report that was not a "Send test event" event."""
+    if project.is_sample:
+        return None
+    latest = db.scalar(
+        select(FeedbackEvent.created_at)
+        .where(FeedbackEvent.project_id == project.id, ~is_test_event())
+        .order_by(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc())
+        .limit(1)
+    )
+    return _iso_utc(latest) if latest is not None else None
+
+
 def _serialize(project: Project, db: Session) -> dict[str, Any]:
     tags = db.scalars(select(Tag).where(Tag.project_id == project.id).order_by(Tag.slug)).all()
     return {
@@ -272,6 +293,7 @@ def _serialize(project: Project, db: Session) -> dict[str, Any]:
             {"id": tag.id, "name": tag.name, "slug": tag.slug, "is_default": tag.is_default}
             for tag in tags
         ],
+        "last_real_report_at": _last_real_report_at(project, db),
         "created_at": project.created_at.isoformat(),
         "updated_at": project.updated_at.isoformat(),
     }
@@ -356,8 +378,8 @@ def install_project_routes(app: Any) -> None:
                 ProjectTokenPrincipal(project.id, None, frozenset({GAP_SCOPE})),
                 {
                     "event_type": "knowledge_gap",
-                    "question": "Kebivo test event: How do I reset my corporate VPN?",
-                    "tags": ["kebivo-test"],
+                    "question": "Kebivo test event: Do you ship to Mexico?",
+                    "tags": ["kebivo-test", "shipping"],
                     "agent_id": "kebivo-test",
                 },
                 None,
@@ -377,6 +399,8 @@ def install_project_routes(app: Any) -> None:
                 detail="Feedback storage busy; retry",
                 headers={"Retry-After": "1"},
             ) from None
+        except StorageFull:
+            raise HTTPException(status_code=507, detail=STORAGE_FULL_MESSAGE) from None
         group_id = db.scalar(
             select(FeedbackGroupMember.group_id).where(
                 FeedbackGroupMember.event_id == result.event_id
@@ -388,6 +412,34 @@ def install_project_routes(app: Any) -> None:
         if request.app.state.worker is not None:
             request.app.state.worker.wake()
         return {"event_id": result.event_id, "group_id": group_id}
+
+    @router.get("/{project_id}/first-report", dependencies=[Depends(_reject_bearer)])
+    def first_report(project_id: str, request: Request, auth: AdminAuth) -> dict[str, Any]:
+        del auth
+        db: Session = request.state.db
+        project = _get_project(db, project_id)
+        real_events = select(FeedbackEvent.id).where(
+            FeedbackEvent.project_id == project.id, ~is_test_event()
+        )
+        count = db.scalar(select(func.count()).select_from(real_events.subquery())) or 0
+        latest = db.execute(
+            select(FeedbackEvent.created_at, ApiToken.name, FeedbackGroupMember.group_id)
+            .where(FeedbackEvent.id.in_(real_events))
+            .outerjoin(ApiToken, ApiToken.id == FeedbackEvent.api_token_id)
+            .outerjoin(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
+            .order_by(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc())
+            .limit(1)
+        ).first()
+        return {
+            "count": count,
+            "latest": None
+            if latest is None
+            else {
+                "received_at": _iso_utc(latest[0]),
+                "token_name": latest[1],
+                "group_id": latest[2],
+            },
+        }
 
     @router.post("", status_code=201)
     def create_project(body: ProjectCreate, request: Request, auth: AdminAuth) -> dict[str, Any]:
@@ -607,10 +659,13 @@ def install_project_routes(app: Any) -> None:
             db.commit()
         return _serialize(project, db)
 
-    async def project_error_handler(_request: Request, exc: ProjectAPIError) -> JSONResponse:
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"error": {"code": exc.code, "message": exc.message}},
+    async def project_error_handler(request: Request, exc: ProjectAPIError) -> JSONResponse:
+        return error_response(
+            exc.status_code,
+            exc.code,
+            exc.message,
+            getattr(request.state, "request_id", None),
+            {"hint": PROJECT_NOT_FOUND_HINT} if exc.code == "project_not_found" else None,
         )
 
     app.add_exception_handler(ProjectAPIError, project_error_handler)

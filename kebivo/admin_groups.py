@@ -6,11 +6,24 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Integer, and_, case, distinct, func, or_, select, text
+from sqlalchemy import (
+    DateTime,
+    Integer,
+    and_,
+    bindparam,
+    case,
+    distinct,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    union_all,
+)
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -30,6 +43,7 @@ from kebivo.models import (
     Project,
     Tag,
 )
+from kebivo.star_prompt import is_test_event, real_report_query
 
 STATUS_QUERY = Query(default=[])
 TAG_QUERY = Query(default=[])
@@ -124,7 +138,7 @@ def _tag_rows(db: Session, ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         .order_by(Tag.slug, Tag.id)
     )
     for group_id, slug, name, default, submission, admin in rows:
-        result[group_id].append(
+        result[cast(str, group_id)].append(
             {
                 "slug": slug,
                 "name": name,
@@ -192,6 +206,80 @@ def _reopened() -> ColumnElement[bool]:
         )
         .exists(),
     )
+
+
+def _excerpt(text: str, limit: int = 280) -> str:
+    """Cut long text to ``limit`` characters, marking the cut with an ellipsis."""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
+    """The newest report that reopened the group, wherever it falls in the occurrence pages."""
+    # CROSS JOIN keeps indexed target history outermost, with one member lookup per event.
+    opener_id = db.scalar(
+        text(
+            "SELECT m.event_id FROM feedback_group_history AS h "
+            "CROSS JOIN feedback_group_members AS m "
+            "WHERE h.group_id = :group_id AND h.origin_group_id IS NULL "
+            "AND h.action = 'occurrence_added' "
+            "AND m.event_id = json_extract(h.details_json, '$.event_id') "
+            "AND m.group_id = :group_id AND m.triggered_reopen = 1 "
+            "AND m.added_at >= :since "
+            "ORDER BY m.added_at DESC, m.event_id DESC LIMIT 1"
+        ).bindparams(bindparam("since", type_=DateTime(timezone=True))),
+        {"group_id": group_id, "since": since},
+    )
+    event = db.get(FeedbackEvent, opener_id) if opener_id else None
+    if event is None:
+        return None
+    return {
+        "event_id": event.id,
+        "question_excerpt": event.question[:280],
+        "previous_answer_excerpt": _excerpt(event.previous_answer)
+        if event.previous_answer
+        else None,
+        "received_at": _iso_utc(event.created_at),
+    }
+
+
+def _reports_since_resolved(
+    db: Session, resolved: list[tuple[FeedbackGroup, Project]]
+) -> dict[str, int | None]:
+    """Real reports from each group's project since it was resolved; zero suggests the
+    integration went quiet.
+
+    One statement per project rather than per row: it counts the reports between each pair
+    of neighbouring resolve times, so the project's recent history is read once, and the
+    count since a resolve is the sum of the buckets after it.
+    """
+    result: dict[str, int | None] = {}
+    by_project: dict[str, dict[str, datetime]] = {}
+    for group, project in resolved:
+        if project.is_sample:
+            result[group.id] = None
+        else:
+            since = _utc(group.resolved_at or group.status_changed_at)
+            by_project.setdefault(project.id, {})[group.id] = since
+    for project_id, since_by_group in by_project.items():
+        times = sorted(set(since_by_group.values()))
+        buckets = []
+        for index, since in enumerate(times):
+            bucket = select(literal(index), func.count()).where(
+                FeedbackEvent.project_id == project_id,
+                FeedbackEvent.created_at >= since,
+                ~is_test_event(),
+            )
+            if index + 1 < len(times):
+                bucket = bucket.where(FeedbackEvent.created_at < times[index + 1])
+            buckets.append(bucket)
+        counts = {index: count for index, count in db.execute(union_all(*buckets)).all()}
+        total, since_time = 0, {}
+        for index in reversed(range(len(times))):
+            total += counts.get(index, 0)
+            since_time[times[index]] = total
+        for group_id, since in since_by_group.items():
+            result[group_id] = since_time[since]
+    return result
 
 
 def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, Any]]:
@@ -271,6 +359,9 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
     ).all()
     latest: dict[str, str] = {}
     for group_id, at, note_id in added:
+        group_id = cast(str, group_id)
+        at = cast(datetime, at)
+        note_id = cast(str, note_id)
         if group_id not in latest and _utc(at) >= since[group_id]:
             latest[group_id] = note_id
     notes = {
@@ -445,6 +536,11 @@ def install_admin_group_routes(app: Any) -> None:
         tags_by_group = _tag_rows(db, ids)
         summaries = _delivery_summaries(db, ids)
         follow = _follow_up(db, [group for group, _, _ in page])
+        since_resolved = _reports_since_resolved(
+            db, [(group, project) for group, project, _ in page if group.status == "resolved"]
+        )
+        for group_id, count in since_resolved.items():
+            follow[group_id]["reports_since_resolved"] = count
         next_cursor = None
         if len(rows) > limit:
             last = page[-1][0]
@@ -469,11 +565,22 @@ def install_admin_group_routes(app: Any) -> None:
         }
 
     @router.get("/summary")
-    def summary(request: Request, auth: AdminAuth, project_id: str | None = None) -> Any:
+    def summary(
+        request: Request,
+        auth: AdminAuth,
+        project_id: str | None = None,
+        sample: str = "include",
+    ) -> Any:
         del auth
-        if project_id is not None and _id(project_id) is None:
+        if (project_id is not None and _id(project_id) is None) or sample not in (
+            "include",
+            "auto",
+        ):
             return _bad(request)
         db: Session = request.state.db
+        # "auto" leaves sample projects out once a real report exists; the inbox keeps them.
+        sample_excluded = sample == "auto" and db.scalar(real_report_query()) is not None
+        real_projects = select(Project.id).where(Project.is_sample.is_(False))
         counts = {value: 0 for value in STATUSES}
         totals = select(
             FeedbackGroup.status,
@@ -482,6 +589,8 @@ def install_admin_group_routes(app: Any) -> None:
         ).group_by(FeedbackGroup.status)
         if project_id:
             totals = totals.where(FeedbackGroup.project_id == _id(project_id))
+        if sample_excluded:
+            totals = totals.where(FeedbackGroup.project_id.in_(real_projects))
         total_groups = total_events = 0
         for status, group_count, event_count in db.execute(totals):
             counts[status] = group_count
@@ -497,6 +606,8 @@ def install_admin_group_routes(app: Any) -> None:
         )
         if project_id:
             failed = failed.where(Delivery.project_id == _id(project_id))
+        if sample_excluded:
+            failed = failed.where(Delivery.project_id.in_(real_projects))
         week = datetime.now(UTC) - timedelta(days=7)
         follow_counts = select(
             func.count().filter(_reopened()),
@@ -507,12 +618,16 @@ def install_admin_group_routes(app: Any) -> None:
         ).select_from(FeedbackGroup)
         if project_id:
             follow_counts = follow_counts.where(FeedbackGroup.project_id == _id(project_id))
+        if sample_excluded:
+            follow_counts = follow_counts.where(FeedbackGroup.project_id.in_(real_projects))
         reopened_total, reopened_week, resolved_week = db.execute(follow_counts).one()
         top_query = select(FeedbackGroup).where(
             FeedbackGroup.status == "open", FeedbackGroup.event_type == "knowledge_gap"
         )
         if project_id:
             top_query = top_query.where(FeedbackGroup.project_id == _id(project_id))
+        if sample_excluded:
+            top_query = top_query.where(FeedbackGroup.project_id.in_(real_projects))
         top = db.scalars(
             top_query.order_by(
                 FeedbackGroup.occurrence_count.desc(),
@@ -545,6 +660,7 @@ def install_admin_group_routes(app: Any) -> None:
             "last_7d_from": week.isoformat(),
             "resolved_last_7d": resolved_week,
             "reopened_last_7d": reopened_week,
+            "sample_excluded": sample_excluded,
             "top_open_gaps": [
                 _row(
                     group,
@@ -568,6 +684,15 @@ def install_admin_group_routes(app: Any) -> None:
         event = db.get(FeedbackEvent, group.representative_event_id)
         assert project is not None and event is not None
         tags = _tag_rows(db, [group.id])[group.id]
+        follow_up = _follow_up(db, [group])[group.id]
+        if follow_up["reopened"] is not None:
+            reopened = follow_up["reopened"]
+            since = datetime.fromisoformat(reopened["resolved_at"] or reopened["reopened_at"])
+            reopened["report"] = _reopening_report(db, group.id, since)
+        elif group.status == "resolved":
+            follow_up["reports_since_resolved"] = _reports_since_resolved(db, [(group, project)])[
+                group.id
+            ]
         notes = db.scalars(
             select(FeedbackGroupNote)
             .where(FeedbackGroupNote.group_id == group.id)
@@ -583,7 +708,7 @@ def install_admin_group_routes(app: Any) -> None:
             "tags": tags,
             "tags_more": False,
             "status_changed_at": _iso_utc(group.status_changed_at),
-            **_follow_up(db, [group])[group.id],
+            **follow_up,
             "notes": [
                 {
                     "id": note.id,

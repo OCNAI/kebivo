@@ -5,7 +5,7 @@ install:
 	cd frontend && npm ci --userconfig=/dev/null
 
 dev:
-	uv run uvicorn kebivo.app:app --reload --no-access-log
+	uv run uvicorn kebivo.app:app --reload --no-access-log --no-proxy-headers
 
 db-upgrade:
 	uv run alembic upgrade head
@@ -16,6 +16,7 @@ migrations:
 PY_PATHS = kebivo e2e examples sdk/python
 
 lint:
+	python3 scripts/check-doc-snippets.py
 	uv run ruff check $(PY_PATHS)
 	uv run ruff format --check $(PY_PATHS)
 	cd frontend && npm run lint
@@ -41,6 +42,7 @@ audit:
 
 smoke:
 	bash scripts/container-smoke.sh
+	bash scripts/full-disk-check.sh kebivo:local
 
 # Acceptance suite (AC-01..AC-15, examples, canary sweep), online then offline.
 e2e:

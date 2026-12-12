@@ -64,6 +64,17 @@ if [[ "$status" -eq 0 || "$output" != 'Another Kebivo is already using /data; st
   exit 1
 fi
 docker exec "$suffix" python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"
+docker rm -f "$suffix" >/dev/null
+
+# The same volume mounted read-only stops startup with one line, never a traceback.
+status=0
+output="$(docker run --rm "${platform[@]}" -v "$suffix:/data:ro" "$image" 2>&1)" || status=$?
+expected='Cannot write to /data as uid 10001. Fix: sudo chown -R 10001:10001 <host directory>, drop :ro from the volume, then restart'
+if [[ "$status" -eq 0 || "$output" != "$expected" ]]; then
+  echo "A read-only /data should print one line; got (exit $status):" >&2
+  printf '%s\n' "$output" >&2
+  exit 1
+fi
 cleanup
 
 # A bad setting prints one line, never a traceback.

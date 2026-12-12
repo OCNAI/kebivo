@@ -1,4 +1,4 @@
-"""Small, synchronous client for submitting Kebivo feedback."""
+"""Small, synchronous client for submitting Kebivo feedback and reading open gaps."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from threading import Event, Timer
 from typing import Any, cast
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 __all__ = [
     "Kebivo",
@@ -77,7 +77,7 @@ def _retry_after(value: str | None) -> float:
 
 
 class Kebivo:
-    """Submit gaps and proposed corrections using a project token."""
+    """Submit gaps and corrections, or list open gaps, using a project token."""
 
     def __init__(self, url: str, token: str, timeout: float = 10.0) -> None:
         parsed = urlsplit(url)
@@ -105,6 +105,7 @@ class Kebivo:
                 logger.warning("Kebivo token will be sent over HTTP to a non-loopback host")
                 _warned_insecure = True
         self.url = url.rstrip("/") + "/api/v1/feedback"
+        self.groups_url = url.rstrip("/") + "/api/v1/groups"
         self.token = token
         self.timeout = timeout
 
@@ -168,6 +169,30 @@ class Kebivo:
             source_reference=source_reference,
         )
 
+    def list_open_gaps(
+        self,
+        *,
+        status: str | list[str] | None = None,
+        sort: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Return one page of knowledge gaps. Needs a token with the gaps:read scope.
+
+        The result is ``{"items": [...], "next_cursor": str | None}``. Pass
+        ``next_cursor`` back as ``cursor`` with the same filters to read the next page.
+        """
+        statuses = [status] if isinstance(status, str) else list(status or [])
+        query: list[tuple[str, str]] = [("status", item) for item in statuses]
+        if sort is not None:
+            query.append(("sort", sort))
+        if limit is not None:
+            query.append(("limit", str(limit)))
+        if cursor is not None:
+            query.append(("cursor", cursor))
+        url = self.groups_url + ("?" + urlencode(query) if query else "")
+        return self._send("GET", url, None, None)
+
     def _submit(
         self,
         event_type: str,
@@ -202,9 +227,12 @@ class Kebivo:
             raise KebivoValidationError(
                 "idempotency_key must be 1-255 printable ASCII characters without spaces"
             )
+        return self._send("POST", self.url, data, key)
+
+    def _send(self, method: str, url: str, data: bytes | None, key: str | None) -> dict[str, Any]:
         for attempt in range(4):
             try:
-                status, headers, raw = self._request(data, key)
+                status, headers, raw = self._request(method, url, data, key)
                 if 200 <= status < 300:
                     try:
                         return cast(dict[str, Any], json.loads(raw))
@@ -234,8 +262,10 @@ class Kebivo:
             time.sleep(wait)
         raise AssertionError("retry loop must return or raise")
 
-    def _request(self, data: bytes, key: str) -> tuple[int, http.client.HTTPMessage, bytes]:
-        parsed = urlsplit(self.url)
+    def _request(
+        self, method: str, url: str, data: bytes | None, key: str | None
+    ) -> tuple[int, http.client.HTTPMessage, bytes]:
+        parsed = urlsplit(url)
         connection_type = (
             http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
         )
@@ -257,17 +287,13 @@ class Kebivo:
         timer.daemon = True
         timer.start()
         try:
-            path = parsed.path or "/"
-            connection.request(
-                "POST",
-                path,
-                body=data,
-                headers={
-                    "Authorization": f"Bearer {self.token}",
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": key,
-                },
-            )
+            path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+            headers = {"Authorization": f"Bearer {self.token}"}
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            if key is not None:
+                headers["Idempotency-Key"] = key
+            connection.request(method, path, body=data, headers=headers)
             if expired.is_set():
                 raise TimeoutError("Kebivo request deadline exceeded")
             active_socket = connection.sock

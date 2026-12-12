@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, exists, func, or_, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from kebivo.admin_group_membership import (
     OrphanFeedbackError,
@@ -16,6 +16,7 @@ from kebivo.admin_group_membership import (
     delete_feedback_event,
 )
 from kebivo.admin_group_transactions import begin_group_write
+from kebivo.auth import LOGIN_KNOWN_SOURCE, LOGIN_WINDOW
 from kebivo.models import (
     AdminSession,
     AuditEvent,
@@ -62,7 +63,8 @@ def cutoffs(settings: Settings, now: datetime) -> dict[str, datetime | None]:
         else None,
         "admin_sessions": now,
         "idempotency_records": now,
-        "login_attempts": now - timedelta(minutes=15),
+        "login_attempts": now - LOGIN_WINDOW,
+        "login_sign_ins": now - LOGIN_KNOWN_SOURCE,
     }
 
 
@@ -74,6 +76,7 @@ def _base_counts() -> dict[str, int]:
             "skipped_busy",
             "skipped_error",
             "delivery_attempts",
+            "digest_deliveries",
             "audit_events",
             "admin_sessions",
             "idempotency_records",
@@ -96,6 +99,31 @@ def due(db: Session, now: datetime) -> bool:
     if latest.status == "completed" and latest.finished_at is not None:
         return latest.finished_at.replace(tzinfo=UTC) < now - RUN_INTERVAL
     return True
+
+
+def _expired_digest_condition(cutoff: datetime) -> Any:
+    latest = aliased(Delivery)
+    return (
+        Delivery.event_id.is_(None)
+        & Delivery.status.in_(("delivered", "failed"))
+        & (Delivery.created_at < cutoff)
+        & (
+            Delivery.id
+            != select(latest.id)
+            .where(latest.event_id.is_(None), latest.destination_id == Delivery.destination_id)
+            .order_by(latest.digest_period_end.desc(), latest.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+    )
+
+
+def _expired_login_condition(limits: dict[str, datetime | None]) -> Any:
+    # The login throttle looks back this far for a sign-in from the same address.
+    return or_(
+        LoginAttempt.attempted_at < limits["login_sign_ins"],
+        LoginAttempt.succeeded.is_(False) & (LoginAttempt.attempted_at < limits["login_attempts"]),
+    )
 
 
 def preview(
@@ -147,6 +175,14 @@ def preview(
                 )
                 or 0
             )
+            counts["digest_deliveries"] = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(Delivery)
+                    .where(_expired_digest_condition(cutoff))
+                )
+                or 0
+            )
         if (cutoff := limits["audit_events"]) is not None:
             counts["audit_events"] = (
                 db.scalar(
@@ -159,11 +195,18 @@ def preview(
         for name, model, column in (
             ("admin_sessions", AdminSession, AdminSession.expires_at),
             ("idempotency_records", IdempotencyRecord, IdempotencyRecord.expires_at),
-            ("login_attempts", LoginAttempt, LoginAttempt.attempted_at),
         ):
             counts[name] = (
                 db.scalar(select(func.count()).select_from(model).where(column < limits[name])) or 0
             )
+        counts["login_attempts"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(LoginAttempt)
+                .where(_expired_login_condition(limits))
+            )
+            or 0
+        )
     return counts
 
 
@@ -179,7 +222,7 @@ def _delete_rows(
             raise RetentionCancelled
         with factory() as db:
             begin_group_write(db)
-            ids = list(
+            ids: list[Any] = list(
                 db.scalars(select(model.id).where(condition).order_by(model.id).limit(BATCH_ROWS))
             )
             if ids:
@@ -283,6 +326,9 @@ def run(
                 )
             )
             counts["delivery_attempts"] = _delete_rows(factory, DeliveryAttempt, condition, stop)
+            counts["digest_deliveries"] = _delete_rows(
+                factory, Delivery, _expired_digest_condition(cutoff), stop
+            )
         if (cutoff := limits["audit_events"]) is not None:
             counts["audit_events"] = _delete_rows(
                 factory, AuditEvent, AuditEvent.created_at < cutoff, stop
@@ -290,9 +336,11 @@ def run(
         for name, model, column in (
             ("admin_sessions", AdminSession, AdminSession.expires_at),
             ("idempotency_records", IdempotencyRecord, IdempotencyRecord.expires_at),
-            ("login_attempts", LoginAttempt, LoginAttempt.attempted_at),
         ):
             counts[name] = _delete_rows(factory, model, column < limits[name], stop)
+        counts["login_attempts"] = _delete_rows(
+            factory, LoginAttempt, _expired_login_condition(limits), stop
+        )
         with factory() as db:
             begin_group_write(db)
             row = db.get(MaintenanceRun, run_id)
