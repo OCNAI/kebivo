@@ -9,7 +9,7 @@ COPY config/project.json /build/config/project.json
 RUN npm run build
 
 # uv installs the locked dependencies at build time; the runtime image does not carry it.
-FROM ghcr.io/astral-sh/uv:0.13.1 AS uv-binary
+FROM ghcr.io/astral-sh/uv:0.13.15 AS uv-binary
 
 FROM python:3.12-slim AS kebivo-runtime
 # The base image can lag Debian security fixes; install them at build time.
