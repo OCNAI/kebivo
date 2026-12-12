@@ -1119,6 +1119,9 @@ class Worker:
             previously_delivered = delivered_destinations(db, member.group_id, event.id)
             if has_unrouted_earlier_member(db, member.group_id, member):
                 previously_delivered.update(destination.id for destination in destinations)
+            if TEST_EVENT_TAG in tags:
+                # "Send test event" checks delivery, so a repeat is never suppressed.
+                previously_delivered = set()
             decision = evaluate(
                 event.event_type,
                 tags,

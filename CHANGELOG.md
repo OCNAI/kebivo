@@ -5,7 +5,7 @@
 See whether your bot is still reporting, and catch the misses your model answers anyway: each project shows its last real report, a resolved group says whether the project kept reporting, and new REST recipes report turns with no sources and answers your user rated thumbs-down.
 
 - A reopened group shows the answer sent by the bot with the report that reopened it.
-- **Send test event** no longer reopens a resolved group or counts as reopened on the dashboard, and its Slack, email and webhook deliveries have `test: true` instead of saying "Came back after you resolved it". Its Slack message keeps the **View group** button.
+- **Send test event** no longer reopens a resolved group or counts as reopened on the dashboard, and its Slack, email and webhook deliveries have `test: true` instead of saying "Came back after you resolved it". Each send is delivered, even to a **New groups only** destination that already got that group. Its Slack message keeps the **View group** button.
 - `bootstrap` and `reset-password` run without a terminal (for example `docker exec` without `-it`) now print "Run with docker exec -it (needs a terminal)" instead of a traceback. [Self-hosting](docs/self-hosting.md#administrator-access) shows the `docker exec -it kebivo …` form for `docker run` installs, and says to delete `/data/pre-upgrade-*.sqlite3` once an upgrade works, since retention and deletes don't touch that copy.
 - Group history uses plain language for status changes, notes, merges and splits.
 - Quiet-reporting grace avoids an early warning after resolution, dashboard and group wording uses “reports” consistently, and failed sign-in returns focus to the email field.

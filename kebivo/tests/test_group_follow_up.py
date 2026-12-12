@@ -156,26 +156,61 @@ def test_merging_a_reopened_group_does_not_mark_the_target_reopened(tmp_path: Pa
 
 
 def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Path) -> None:
-    from kebivo.models import FeedbackEvent
+    from sqlalchemy import select
+
+    from kebivo.models import (
+        Delivery,
+        Destination,
+        FeedbackEvent,
+        RoutingRule,
+        RoutingRuleDestination,
+    )
     from kebivo.worker.runner import Worker
 
     client, app, project, _token = setup(tmp_path)
+    factory = app.state.session_factory
     headers = write_headers(client)
     client.patch(
         f"/api/v1/projects/{project['id']}",
         json={"settings": {"deduplication": {"mode": "exact"}}},
         headers=headers,
     )
-    path = f"/api/v1/projects/{project['id']}/test-event"
-    group_id = client.post(path, headers=headers).json()["group_id"]
-    _resolve(client, group_id)
-    again = client.post(path, headers=headers).json()
-    assert again["group_id"] == group_id
-    assert client.get(f"/api/v1/admin/groups/{group_id}").json()["status"] == "resolved"
+    with factory() as db:
+        # The default mode, which suppresses a group it has already delivered.
+        destination = Destination(name="Inbox", type="inbox", config_json="{}")
+        rule = RoutingRule(
+            project_id=project["id"],
+            name="Gaps",
+            priority=1,
+            enabled=True,
+            event_types_json='["knowledge_gap"]',
+            match_mode="any",
+            match_behavior="continue",
+        )
+        db.add_all([destination, rule])
+        db.flush()
+        db.add(RoutingRuleDestination(rule_id=rule.id, destination_id=destination.id))
+        db.commit()
+    worker = Worker(factory, app.state.settings)
+
+    def send_test_event() -> dict[str, str]:
+        sent: dict[str, str] = client.post(
+            f"/api/v1/projects/{project['id']}/test-event", headers=headers
+        ).json()
+        (job,) = worker._claim("job", 1)
+        worker._process_sync(job)
+        return sent
+
+    first = send_test_event()
+    _resolve(client, first["group_id"])
+    again = send_test_event()
+    assert again["group_id"] == first["group_id"]
+    assert client.get(f"/api/v1/admin/groups/{first['group_id']}").json()["status"] == "resolved"
     summary = client.get("/api/v1/admin/groups/summary").json()
     assert (summary["reopened"], summary["reopened_last_7d"]) == (0, 0)
-    worker = Worker(app.state.session_factory, app.state.settings)
-    with app.state.session_factory() as db:
+    with factory() as db:
+        delivered = db.scalars(select(Delivery.event_id).order_by(Delivery.created_at)).all()
+        assert delivered == [first["event_id"], again["event_id"]]
         event = db.get(FeedbackEvent, again["event_id"])
         assert event is not None
         payload = worker._event_message(db, "delivery", event)
