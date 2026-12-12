@@ -152,7 +152,9 @@ def test_newer_database_keeps_the_existing_backup(migrations: tuple[Path, Config
     with pytest.raises(StartupError, match="0099_from_a_newer_release") as caught:
         prepare_database(database, config)
 
-    assert f"restore {kept}. Nothing was changed." in str(caught.value)
+    assert (
+        f"or restore {kept} (this loses anything written since then). Nothing was changed."
+    ) in str(caught.value)
 
     assert sorted(database.parent.glob("pre-upgrade-*.sqlite3")) == [kept]
 
@@ -175,8 +177,7 @@ def test_newer_database_stops_startup_without_traceback(
         main(["true"])
     assert str(caught.value) == (
         "This database was written by a newer Kebivo (revision 0099_from_a_newer_release). "
-        f"Start that version again, or restore {database.parent}/pre-upgrade-<revision>.sqlite3. "
-        "Nothing was changed."
+        "Start that version again, or restore a backup. Nothing was changed."
     )
     assert "Traceback" not in capsys.readouterr().err
     assert not list(database.parent.glob(".*-interrupted.tmp"))

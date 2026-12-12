@@ -31,7 +31,7 @@ def _password_pair(from_stdin: bool, *, confirm_stdin: bool) -> str:
         confirmation = sys.stdin.readline().rstrip("\r\n") if confirm_stdin else password
     else:
         if not sys.stdin.isatty():
-            raise SystemExit("Run with docker exec -it (needs a terminal)")
+            raise SystemExit("Run with docker exec -it (needs a terminal), or use --password-stdin")
         password = getpass("New administrator password: ")
         confirmation = getpass("Confirm password: ")
     if password != confirmation:

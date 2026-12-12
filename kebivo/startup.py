@@ -142,10 +142,14 @@ def prepare_database(database: Path, config: Config) -> Path | None:
             for path in database.parent.glob(f"{BACKUP_PREFIX}*{BACKUP_SUFFIX}")
             if path.name[len(BACKUP_PREFIX) : -len(BACKUP_SUFFIX)] in known
         )
-        copy = copies[-1] if copies else f"{BACKUP_PREFIX}<revision>{BACKUP_SUFFIX}"
+        restore = (
+            f"restore {database.parent / copies[-1]} (this loses anything written since then)"
+            if copies
+            else "restore a backup"
+        )
         raise StartupError(
             f"This database was written by a newer Kebivo (revision {revision}). "
-            f"Start that version again, or restore {database.parent / copy}. Nothing was changed."
+            f"Start that version again, or {restore}. Nothing was changed."
         )
     backup = None
     if revision is not None and revision != head:

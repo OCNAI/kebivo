@@ -92,7 +92,9 @@ def test_password_prompt_without_terminal_exits_with_one_line(
     monkeypatch.setattr("sys.stdin", StringIO(""))
     with pytest.raises(SystemExit) as caught:
         main()
-    assert str(caught.value) == "Run with docker exec -it (needs a terminal)"
+    assert (
+        str(caught.value) == "Run with docker exec -it (needs a terminal), or use --password-stdin"
+    )
     assert capsys.readouterr().err == ""
 
 
