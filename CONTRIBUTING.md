@@ -86,6 +86,7 @@ When a pull request changes user-visible behaviour, update these files in the sa
 
 - Keep each pull request focused on one change. Describe what changed, why, and how you tested it, and paste the result of `make check` (and `make smoke` or `make e2e` if relevant).
 - Write commit messages in the imperative (`Add SMTP timeout setting`).
+- Put test evidence (screenshots, logs, review notes) in pull request comments, not in pushed branches.
 - Do not commit secrets, `.env` files, databases, real customer data or generated build output. CI runs a secret scan over every commit.
 - Only contribute code you wrote or have the right to contribute under the project license. Do not copy code from employers, proprietary products or sources with incompatible licenses.
 
