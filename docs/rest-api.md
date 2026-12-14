@@ -197,7 +197,8 @@ curl -fsS "$KEBIVO_URL/api/v1/groups?status=open&sort=occurrences&limit=2" \
       "first_seen_at": "2026-11-16T08:16:35.420900+00:00",
       "last_seen_at": "2026-11-16T08:16:35.666357+00:00",
       "tags": ["api"],
-      "status": "open"
+      "status": "open",
+      "reopened_at": null
     },
     {
       "id": "c9d5e51b-7407-4070-bacc-d0d60c968479",
@@ -206,7 +207,8 @@ curl -fsS "$KEBIVO_URL/api/v1/groups?status=open&sort=occurrences&limit=2" \
       "first_seen_at": "2026-11-16T08:16:35.741371+00:00",
       "last_seen_at": "2026-11-16T08:16:35.810099+00:00",
       "tags": ["api"],
-      "status": "open"
+      "status": "open",
+      "reopened_at": null
     }
   ],
   "next_cursor": "eyJ2IjpbMiwi…"
@@ -220,7 +222,7 @@ curl -fsS "$KEBIVO_URL/api/v1/groups?status=open&sort=occurrences&limit=2" \
 | `limit` | 1–50 | 20 |
 | `cursor` | `next_cursor` from the previous page, with the same `status` and `sort` | none |
 
-Each item has only the fields shown: the group's representative question (up to 1,000 characters), how many times it was asked, when it was first and last seen, its tag slugs (up to 20) and its status. Admin notes, `user_reference`, context, previous answers, other reports in the group and delivery details are never returned. A token without `gaps:read` receives `403`; an invalid value, or a cursor over 1,024 characters, returns `422` with `details.fields` naming the parameter, and a cursor that does not match the query returns `400`. Reads are limited to 30 per minute per token (`GAPS_READ_RATE_LIMIT_PER_TOKEN`, shared with the MCP `list_open_gaps` tool) and also count toward the per-IP limit. Each successful read writes an audit event that records the token, the filters and the number of items, never the question text.
+Each item has only the fields shown: the group's representative question (up to 1,000 characters), how many times it was asked, when it was first and last seen, its tag slugs (up to 20), its status, and `reopened_at`. `reopened_at` is when a report came back after you resolved the group and reopened it, or `null`; it stays set until someone changes the group's status, so a nightly job can tell “we fixed this and it came back” from a new question. Older Kebivo versions leave the field out. Admin notes, `user_reference`, context, previous answers, other reports in the group and delivery details are never returned. A token without `gaps:read` receives `403`; an invalid value, or a cursor over 1,024 characters, returns `422` with `details.fields` naming the parameter, and a cursor that does not match the query returns `400`. Reads are limited to 30 per minute per token (`GAPS_READ_RATE_LIMIT_PER_TOKEN`, shared with the MCP `list_open_gaps` tool) and also count toward the per-IP limit. Each successful read writes an audit event that records the token, the filters and the number of items, never the question text.
 
 The questions are text your end users typed, and can include names, email addresses or other personal details. Treat a `gaps:read` token like a database read credential:
 

@@ -37,6 +37,8 @@ export interface OpenGap {
   last_seen_at: string;
   tags: string[];
   status: GapStatus;
+  /** When a report reopened this resolved group, until its status is changed; null otherwise. Older Kebivo versions leave it out. */
+  reopened_at?: string | null;
 }
 
 export interface GapPage {

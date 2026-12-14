@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from functools import partial
 from typing import Any, Literal
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from kebivo.admin_feedback import _iso_utc
 from kebivo.admin_groups import _reject_bearer
 from kebivo.auth import AdminAuth
 from kebivo.dedup.embeddings import normalize
@@ -34,6 +36,9 @@ from kebivo.models import (
 )
 from kebivo.projects import EMBEDDING_MAX_SCAN_DEFAULT, EMBEDDING_SIMILARITY_DEFAULT
 from kebivo.security.secretbox import SecretBox, SecretError
+
+# "Find similar groups" keeps rows scoring at least this share of the best row.
+SIMILAR_RELATIVE_FLOOR = 0.25
 
 
 class PreviewBody(BaseModel):
@@ -67,7 +72,12 @@ def install_dedup_routes(app: Any) -> None:
     windows: dict[str, list[float]] = {}
 
     @router.get("/groups/{group_id}/similar")
-    def similar(group_id: str, request: Request, auth: AdminAuth) -> Any:
+    def similar(
+        group_id: str, request: Request, auth: AdminAuth, since_resolved: bool = False
+    ) -> Any:
+        """Similar groups by shared words. With ``since_resolved``, a resolved group gets
+        open groups first seen after it was resolved, and an open group gets resolved groups
+        it was first seen after: a fixed question that may have come back reworded."""
         del auth
         db: Session = request.state.db
         group = db.get(FeedbackGroup, _id(group_id)) if _id(group_id) else None
@@ -75,12 +85,43 @@ def install_dedup_routes(app: Any) -> None:
             return error_response(404, "not_found", "Group not found", request.state.request_id)
         representative = db.get(FeedbackEvent, group.representative_event_id)
         assert representative is not None
-        return {
-            "items": _public_candidates(
-                candidates(
-                    db, group.project_id, group.event_type, representative.question, group.id, 10
-                )
+        search = partial(
+            candidates,
+            db,
+            group.project_id,
+            group.event_type,
+            representative.question,
+            group.id,
+            relative_floor=SIMILAR_RELATIVE_FLOOR,
+        )
+        if not since_resolved:
+            found = search(10)
+        elif group.status == "resolved":
+            found = search(
+                3, status="open", first_seen_after=group.resolved_at or group.status_changed_at
             )
+        elif group.status == "open":
+            found = search(3, status="resolved", resolved_before=group.first_seen_at)
+        else:
+            found = []
+        groups = {
+            row.id: row
+            for row in db.scalars(
+                select(FeedbackGroup).where(FeedbackGroup.id.in_([item.group_id for item in found]))
+            )
+        }
+        return {
+            "items": [
+                {
+                    **item,
+                    "status": groups[item["group_id"]].status,
+                    "first_seen_at": _iso_utc(groups[item["group_id"]].first_seen_at),
+                    "resolved_at": _iso_utc(resolved)
+                    if (resolved := groups[item["group_id"]].resolved_at)
+                    else None,
+                }
+                for item in _public_candidates(found)
+            ]
         }
 
     @router.post("/projects/{project_id}/dedup/preview")

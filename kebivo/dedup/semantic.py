@@ -3,9 +3,10 @@
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import cast
 
-from sqlalchemy import text
+from sqlalchemy import DateTime, bindparam, text
 from sqlalchemy.orm import Session
 
 from kebivo.dedup.embeddings import cosine, decode
@@ -67,6 +68,21 @@ def score_embeddings(
     return sorted(scored, key=lambda item: item[2], reverse=True)[:limit]
 
 
+# Words that start most questions. Matching on them alone made every group look similar.
+STOPWORDS = frozenset(
+    """a about after all also am an and any are as at be been but by can could did do does
+    for from get got had has have how i if in into is it its just me my no not of on or our
+    please should so than that the their them then there these they this to too us was we
+    were what when where which who why will with would you your""".split()
+)
+
+
+def _query_tokens(question: str) -> list[str]:
+    words = re.findall(r"\w+", question.casefold())
+    kept = [token for token in words if len(token) >= 2 and token not in STOPWORDS]
+    return list(dict.fromkeys(kept))[:16]
+
+
 def candidates(
     db: Session,
     project_id: str,
@@ -74,18 +90,38 @@ def candidates(
     question: str,
     exclude_group_id: str | None,
     limit: int,
+    *,
+    status: str | None = None,
+    first_seen_after: datetime | None = None,
+    resolved_before: datetime | None = None,
+    relative_floor: float | None = None,
 ) -> list[Candidate]:
-    tokens = list(
-        dict.fromkeys(token for token in re.findall(r"\w+", question.casefold()) if len(token) >= 2)
-    )[:16]
+    """bm25 candidate groups for ``question``.
+
+    ``status``, ``first_seen_after`` and ``resolved_before`` narrow the groups searched.
+    ``relative_floor`` drops rows scoring less than that share of the best row's score, so
+    a list never pads itself with groups that only share a weak word.
+    """
+    tokens = _query_tokens(question)
     if not tokens:
         return []
     query = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
+    narrowed = status is not None or first_seen_after is not None or resolved_before is not None
     rows = db.execute(
         text("""
-        WITH hits AS (
+        WITH scope AS (
+          SELECT m.event_id FROM feedback_groups g
+          JOIN feedback_group_members m ON m.group_id=g.id
+          WHERE :narrowed AND g.project_id=:project AND g.event_type=:type
+            AND (:status IS NULL OR g.status=:status)
+            AND (:after IS NULL OR g.first_seen_at > :after)
+            AND (:before IS NULL OR g.resolved_at < :before)
+        ),
+        hits AS (
           SELECT event_id, bm25(feedback_search) AS score FROM feedback_search
-          WHERE question MATCH :query ORDER BY score LIMIT 200
+          WHERE question MATCH :query
+            AND (NOT :narrowed OR event_id IN (SELECT event_id FROM scope))
+          ORDER BY score LIMIT 200
         )
         SELECT g.id, representative.id, representative.question, MIN(hits.score) AS score
         FROM hits
@@ -96,17 +132,31 @@ def candidates(
         WHERE hit.project_id=:project AND hit.event_type=:type
           AND g.project_id=:project AND g.event_type=:type
           AND (:exclude IS NULL OR g.id<>:exclude)
+          AND (:status IS NULL OR g.status=:status)
+          AND (:after IS NULL OR g.first_seen_at > :after)
+          AND (:before IS NULL OR g.resolved_at < :before)
         GROUP BY g.id ORDER BY score, g.id LIMIT :limit
-    """),
+    """).bindparams(
+            bindparam("after", type_=DateTime(timezone=True)),
+            bindparam("before", type_=DateTime(timezone=True)),
+        ),
         {
             "query": query,
             "project": project_id,
             "type": event_type,
             "exclude": exclude_group_id,
             "limit": limit,
+            "narrowed": narrowed,
+            "status": status,
+            "after": first_seen_after,
+            "before": resolved_before,
         },
     ).all()
-    return [Candidate(*cast(tuple[str, str, str, float], tuple(row))) for row in rows]
+    found = [Candidate(*cast(tuple[str, str, str, float], tuple(row))) for row in rows]
+    if relative_floor is not None and found and found[0].score < 0:
+        # bm25 scores are negative; closer to zero is a weaker match.
+        found = [item for item in found if item.score <= found[0].score * relative_floor]
+    return found
 
 
 SYSTEM_PROMPT = (
