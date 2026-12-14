@@ -107,6 +107,15 @@ describe('a resolved question that came back reworded', () => {
     expect(writes).toEqual([]);
   });
 
+  it('keeps a linked id inside the group path when it looks like a path', async () => {
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => String(input).includes('%2F') ? (requests.push(String(input)), new Response('{}', { status: 404 })) : base(input, init)) as typeof fetch;
+    const { dialog } = await openFromLink('x2%2Fmerge');
+    expect(requests).toContain('/api/v1/admin/groups/x2%2Fmerge');
+    expect(requests.some(url => url.endsWith('/admin/groups/x2/merge'))).toBe(false);
+    expect([...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(box => box.checked)).toEqual([false]);
+  });
+
   it('keeps a ticked group listed when a search hides it', async () => {
     await act(async () => { root.render(<GroupDetail groupId="r1" navigate={() => {}} />); await tick(); await tick(); });
     await act(async () => { [...container.querySelectorAll('button')].find(b => b.textContent === 'Merge groups')!.click(); await tick(); await tick(); });
