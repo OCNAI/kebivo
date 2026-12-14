@@ -169,7 +169,7 @@ export function GroupDetail({
     setMergeQuery("");
     setMergeLoading(true);
     // Only select a group the admin can see: it must exist and be mergeable into this one.
-    void Promise.all(preselected.filter(id => id !== target.id).map(id => apiRequest<Group>(`admin/groups/${id}`).catch(() => null))).then(found => {
+    void Promise.all(preselected.filter(id => id !== target.id).map(id => apiRequest<Group>(`admin/groups/${encodeURIComponent(id)}`).catch(() => null))).then(found => {
       const rows = found
         .filter((g): g is Group => g !== null && g.project.id === target.project.id && g.event_type === target.event_type)
         .map(g => ({ id: g.id, representative: { question: g.representative.question }, occurrence_count: g.occurrence_count }));
