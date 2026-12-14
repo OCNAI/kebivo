@@ -336,6 +336,7 @@ button:disabled, button[aria-disabled="true"] { opacity:1; color:#3d4942; backgr
 .returned-suggestion p { margin:0; }
 .returned-suggestion ul { margin:4px 0 0; padding-left:18px; }
 .returned-suggestion q { overflow-wrap:anywhere; }
+.returned-suggestion .text-button { min-height:24px; }
 .badge.expiry-warning { display:inline-block; margin-left:6px; background:#fff1dc; color:#6f4200; }
 .load-more-occurrences { margin-top:14px; }
 .status.status-reopened { margin-right:4px; background:#fff1df; color:#6f4200; }

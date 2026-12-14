@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- When a user asks a resolved question in other words, Kebivo now points you to it. The resolved group's page says "1 new question since you resolved it might be the same: …", and the new group's page names the resolved group it may repeat. **Review** opens the merge dialog on the resolved group with the new one selected. Nothing reopens on its own; the suggestion needs a shared, less common word, and rewordings with no word in common still need the [LLM judge](docs/deduplication.md#a-resolved-question-that-comes-back-reworded).
+- When a user asks a resolved question in other words, Kebivo now points you to it. The resolved group's page says "1 new question since you resolved this might be the same: …", and the new group's page names the resolved group it may repeat. **Review** opens the merge dialog on the resolved group with the new one selected. Nothing reopens on its own; the suggestion needs a shared, less common word, and rewordings with no word in common still need the [LLM judge](docs/deduplication.md#a-resolved-question-that-comes-back-reworded).
 - A resolved group with reports merged in after the resolve says "1 report since you resolved it (merged in)", and a **Send test event** report no longer counts as one. While the project keeps reporting, a quiet resolved group says "no exact repeats since" instead of "no new reports since", because a reworded repeat lands in a new group.
 - **Find similar groups** ignores common words such as "how", "do" and "I", and drops weak matches, so it no longer fills the list with unrelated groups. When nothing is left it says "No similar groups found".
+- The merge dialog now lists every group it will merge. A group picked from **Review**, **Merge this group** or a link stays listed and selected even when it is past the first 50 compatible groups or a search hides it. A link to a group that doesn't exist, or that can't be merged into this one, selects nothing.
 - `gaps:read` items (REST `GET /api/v1/groups` and MCP `list_open_gaps`) have a new `reopened_at`: when a report reopened the resolved group, until someone changes its status, or `null`. Strict clients that reject unknown fields need to allow it.
 
 ## 0.6.0 — 2026-12-12

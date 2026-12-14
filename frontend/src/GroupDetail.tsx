@@ -28,6 +28,7 @@ type Group = React.ComponentProps<typeof FollowUp>["group"] & {
   notes: { id: string; body: string; created_at: string }[];
   tags: { slug: string; name: string }[];
 };
+type MergeSource = { id: string; representative: { question_excerpt?: string; question?: string }; occurrence_count: number };
 type Delivery = {
   id: string;
   event_id: string;
@@ -127,8 +128,10 @@ export function GroupDetail({
   const [deleteNoteId, setDeleteNoteId] = React.useState<string | null>(null);
   const [questionExpanded, setQuestionExpanded] = React.useState(false);
   const [dialog, setDialog] = React.useState<"merge" | "split" | "delete" | null>(null);
-  const [sources, setSources] = React.useState<{ id: string; representative: { question_excerpt?: string; question?: string }; occurrence_count: number }[]>([]);
+  const [sources, setSources] = React.useState<MergeSource[]>([]);
   const [sourceIds, setSourceIds] = React.useState<string[]>([]);
+  // Selected groups stay listed even when the search or the 50-row page leaves them out.
+  const [pinned, setPinned] = React.useState<MergeSource[]>([]);
   const [mergeQuery, setMergeQuery] = React.useState("");
   const [mergeLoading, setMergeLoading] = React.useState(false);
   const [selection, setSelection] = React.useState<{ groupId: string; ids: string[] }>({ groupId, ids: [] });
@@ -156,13 +159,23 @@ export function GroupDetail({
   function openDialog(kind: "merge" | "split" | "delete", trigger: HTMLElement, eventId?: string, preselected: string[] = []) {
     triggerRef.current = trigger;
     if (eventId) setDeleteEventId(eventId);
-    if (kind === "merge") {
-      setSourceIds(preselected);
-      setMergeQuery("");
-      setMergeLoading(true);
-    }
+    if (kind === "merge" && group) startMerge(group, preselected);
     setError("");
     setDialog(kind);
+  }
+  function startMerge(target: Group, preselected: string[]) {
+    setSourceIds([]);
+    setPinned([]);
+    setMergeQuery("");
+    setMergeLoading(true);
+    // Only select a group the admin can see: it must exist and be mergeable into this one.
+    void Promise.all(preselected.filter(id => id !== target.id).map(id => apiRequest<Group>(`admin/groups/${id}`).catch(() => null))).then(found => {
+      const rows = found
+        .filter((g): g is Group => g !== null && g.project.id === target.project.id && g.event_type === target.event_type)
+        .map(g => ({ id: g.id, representative: { question: g.representative.question }, occurrence_count: g.occurrence_count }));
+      setPinned(rows);
+      setSourceIds(rows.map(row => row.id));
+    });
   }
   function closeDialog() {
     setDialog(null);
@@ -217,9 +230,7 @@ export function GroupDetail({
         params.delete("merge");
         window.history.replaceState(window.history.state, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
         triggerRef.current = null;
-        setSourceIds([mergeFrom]);
-        setMergeQuery("");
-        setMergeLoading(true);
+        startMerge(g, [mergeFrom]);
         setDialog("merge");
       }
     } catch (x) {
@@ -271,7 +282,7 @@ export function GroupDetail({
     setError("");
     try {
       if (dialog === "merge") {
-        await apiRequest(`admin/groups/${groupId}/merge`, { method: "POST", body: JSON.stringify({ source_group_ids: sourceIds }) });
+        await apiRequest(`admin/groups/${groupId}/merge`, { method: "POST", body: JSON.stringify({ source_group_ids: chosen }) });
         closeDialog();
         await reload();
         navigate(`/inbox/groups/${groupId}`);
@@ -317,6 +328,8 @@ export function GroupDetail({
         </button>
       </main>
     );
+  const listedSources = [...pinned.filter(row => !sources.some(source => source.id === row.id)), ...sources];
+  const chosen = sourceIds.filter(id => listedSources.some(source => source.id === id));
   const clusters = [...events.reduce((map, ev) => map.set(sameText(ev), [...(map.get(sameText(ev)) ?? []), ev]), new Map<string, Event[]>()).values()];
   const historyRuns = history.reduce<HistoryItem[][]>((runs, item) => {
     const last = runs.at(-1);
@@ -364,11 +377,11 @@ export function GroupDetail({
             <button className="text-button" aria-expanded={questionExpanded} onClick={() => setQuestionExpanded(value => !value)}>{questionExpanded ? "Show less" : "Show full question"}</button>
             <div className="group-chips"><span className="scope-chip">{group.project.name} {group.project.is_sample && <SampleBadge />}</span><span className="scope-chip">{group.event_type.replaceAll("_", " ")}</span><span className={`status status-${group.status}`}>{statusLabels[group.status] ?? group.status}</span></div><FollowUp group={group} />
             {returned.length > 0 && (group.status === "resolved" ? <div className="returned-suggestion">
-              <p>{returned.length} new {returned.length === 1 ? "question" : "questions"} since you resolved it might be the same:</p>
+              <p>{returned.length} new {returned.length === 1 ? "question" : "questions"} since you resolved this might be the same:</p>
               <ul>{returned.map(item => <li key={item.group_id}><q className="safe-text" dir="auto">{item.question_excerpt}</q> <button type="button" className="text-button" aria-label={`Review: ${item.question_excerpt}`} onClick={e => openDialog("merge", e.currentTarget, undefined, [item.group_id])}>Review</button></li>)}</ul>
             </div> : <div className="returned-suggestion">
               <p>Similar to {returned.length === 1 ? "a resolved group" : "resolved groups"}:</p>
-              <ul>{returned.map(item => <li key={item.group_id}><q className="safe-text" dir="auto">{item.question_excerpt}</q>{item.resolved_at && <> (resolved <time dateTime={item.resolved_at} title={exactDate(item.resolved_at)}>{new Date(item.resolved_at).toLocaleDateString()}</time>)</>} <button type="button" className="text-button" aria-label={`Review: ${item.question_excerpt}`} onClick={() => navigate(`/inbox/groups/${item.group_id}?merge=${groupId}`)}>Review</button></li>)}</ul>
+              <ul>{returned.map(item => <li key={item.group_id}><q className="safe-text" dir="auto">{item.question_excerpt}</q>{item.resolved_at && <> (resolved <time dateTime={item.resolved_at} title={exactDate(item.resolved_at)}>{relativeDate(item.resolved_at)}</time>)</>} <button type="button" className="text-button" aria-label={`Review: ${item.question_excerpt}`} onClick={() => navigate(`/inbox/groups/${item.group_id}?merge=${groupId}`)}>Review</button></li>)}</ul>
             </div>)}
             <p className="subtle">{group.occurrence_count} {group.occurrence_count === 1 ? "report" : "reports"}</p>
           </div>
@@ -627,7 +640,7 @@ export function GroupDetail({
                 <h2 id="action-dialog-title">Merge groups into this group</h2>
                 <label htmlFor="merge-search">Search compatible groups</label>
                 <input id="merge-search" type="search" value={mergeQuery} onChange={e => setMergeQuery(e.target.value)} />
-                {mergeLoading ? <p role="status">Loading compatible groups…</p> : sources.length ? <fieldset><legend>Select source groups</legend>{sources.map(source => <label key={source.id}><input type="checkbox" checked={sourceIds.includes(source.id)} onChange={e => setSourceIds(ids => e.target.checked ? [...ids, source.id] : ids.filter(id => id !== source.id))} />{source.representative.question_excerpt ?? source.representative.question ?? source.id} ({source.occurrence_count} {source.occurrence_count === 1 ? "report" : "reports"})</label>)}</fieldset> : <p>No compatible groups found.</p>}
+                {mergeLoading ? <p role="status">Loading compatible groups…</p> : listedSources.length ? <fieldset><legend>Select source groups</legend>{listedSources.map(source => <label key={source.id}><input type="checkbox" checked={sourceIds.includes(source.id)} onChange={e => { const checked = e.target.checked; if (checked) setPinned(rows => rows.some(row => row.id === source.id) ? rows : [...rows, source]); setSourceIds(ids => checked ? [...ids, source.id] : ids.filter(id => id !== source.id)); }} />{source.representative.question_excerpt ?? source.representative.question ?? source.id} ({source.occurrence_count} {source.occurrence_count === 1 ? "report" : "reports"})</label>)}</fieldset> : <p>No compatible groups found.</p>}
                 {group.status === "resolved" || group.status === "dismissed" ? <p className="inline-note">This target is {group.status}; it will keep that status after the merge.</p> : null}
                 <p>Selected groups and their reports, notes and history will be moved into this group.</p>
               </> : dialog === "split" ? <>
@@ -642,7 +655,7 @@ export function GroupDetail({
                 {group.occurrence_count === 1 && <p role="alert">This is the last report. The group and its notes will also be deleted, and you will return to the inbox.</p>}
               </>}
               {error && <p role="alert" className="error-message">{error}</p>}
-              <div className="action-row"><button className="quiet-button" onClick={closeDialog} disabled={saving}>Cancel</button><button className={dialog === "delete" ? "danger-button" : ""} onClick={() => void confirmAction()} disabled={saving || (dialog === "merge" && sourceIds.length === 0) || (dialog === "split" && (!selectedEvents.length || selectedEvents.length >= group.occurrence_count))}>{saving ? "Working…" : dialog === "merge" ? "Confirm merge" : dialog === "split" ? "Confirm split" : "Delete report"}</button></div>
+              <div className="action-row"><button className="quiet-button" onClick={closeDialog} disabled={saving}>Cancel</button><button className={dialog === "delete" ? "danger-button" : ""} onClick={() => void confirmAction()} disabled={saving || (dialog === "merge" && chosen.length === 0) || (dialog === "split" && (!selectedEvents.length || selectedEvents.length >= group.occurrence_count))}>{saving ? "Working…" : dialog === "merge" ? "Confirm merge" : dialog === "split" ? "Confirm split" : "Delete report"}</button></div>
             </section>
           </div>
         )}
