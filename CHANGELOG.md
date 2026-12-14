@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 — 2026-12-14
+
+Spot the questions your bot answered wrong, and catch a resolved question that comes back in other words: inbox rows show what the bot said, and a reworded repeat points to the group you resolved.
 
 - An inbox row now shows what your bot answered, as "Bot said: …" under the question, when a report in the group sent a `previous_answer`. Before, a thumbs-down report looked the same as an unanswered question unless you spotted the tag. The group list, detail and dashboard summary rows return the newest answer as `latest_answer_excerpt`, up to 280 characters.
 - The **Connect an application** panel has a **Wrong answer (thumbs-down)** example: a knowledge gap with the rated answer as `previous_answer` and the tag `thumbs-down`, as in [Report from your own app](docs/report-from-your-app.md#report-a-thumbs-down).
@@ -9,6 +11,10 @@
 - **Find similar groups** ignores common words such as "how", "do" and "I", and drops weak matches, so it no longer fills the list with unrelated groups. When nothing is left it says "No similar groups found".
 - The merge dialog now lists every group it will merge. A group picked from **Review**, **Merge this group** or a link stays listed and selected even when it is past the first 50 compatible groups or a search hides it. A link to a group that doesn't exist, or that can't be merged into this one, selects nothing.
 - `gaps:read` items (REST `GET /api/v1/groups` and MCP `list_open_gaps`) have a new `reopened_at`: when a report reopened the resolved group, until someone changes its status, or `null`. Strict clients that reject unknown fields need to allow it.
+
+### Upgrade
+
+Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). 0.6.1 adds no migration, so a 0.6.0 image still starts on the database if you roll back, and an upgrade from 0.6.0 makes no pre-upgrade copy. Strict clients that reject unknown fields need to allow `reopened_at` on `gaps:read` items and `latest_answer_excerpt` on group list, detail and dashboard rows. Webhook payloads are unchanged. Stop the old container, pull `ghcr.io/ocnai/kebivo:0.6.1` (or update source and rebuild), start it on the same volume, and check `/health/ready`.
 
 ## 0.6.0 — 2026-12-12
 
