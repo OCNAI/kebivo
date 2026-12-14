@@ -196,7 +196,7 @@ def _latest_answers(db: Session, ids: list[str]) -> dict[str, str]:
         .subquery()
     )
     rows = db.execute(select(ranked.c.group_id, ranked.c.answer).where(ranked.c.rank == 1))
-    return {group_id: _excerpt(answer) for group_id, answer in rows}
+    return {cast(str, group_id): _excerpt(cast(str, answer)) for group_id, answer in rows}
 
 
 def _row(
