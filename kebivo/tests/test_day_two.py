@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from sqlalchemy import ColumnClause, DateTime, literal_column, select
+from sqlalchemy import ColumnClause, DateTime, func, literal_column, select
 
 from kebivo import digest, retention
 from kebivo.models import (
@@ -27,6 +27,7 @@ from kebivo.models import (
 )
 from kebivo.tests.test_feedback_submission import post, setup
 from kebivo.tests.test_group_follow_up import QUESTION, _group, _resolve
+from kebivo.tests.test_projects import write_headers
 from kebivo.worker.runner import Worker
 
 OTHER = {"event_type": "knowledge_gap", "question": "Is there a student discount?"}
@@ -174,4 +175,66 @@ def test_history_features_work_after_a_retention_run(tmp_path: Path) -> None:
     ]
     assert (message["resolved_count"], message["reopened_count"]) == (1, 1)
     assert len(_queue(app, now + timedelta(days=7))) == 2
+    app.state.engine.dispose()
+
+
+def test_merging_a_reworded_return_into_a_resolved_group_says_so(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    with app.state.session_factory() as db:
+        destination = Destination(name="Inbox", type="inbox", config_json="{}")
+        rule = RoutingRule(
+            project_id=project["id"],
+            name="All",
+            priority=1,
+            enabled=True,
+            event_types_json='["knowledge_gap"]',
+            match_mode="any",
+            match_behavior="continue",
+        )
+        db.add_all([destination, rule])
+        db.flush()
+        db.add(RoutingRuleDestination(rule_id=rule.id, destination_id=destination.id))
+        db.commit()
+    group_id = _group(client, project["id"], token)
+    _resolve(client, group_id, "Added Canada to the shipping page")
+    path = f"/api/v1/admin/groups/{group_id}"
+    assert client.get(path).json()["merged_since_resolved"] == 0
+    reworded = {"event_type": "knowledge_gap", "question": "Can you deliver to Canada?"}
+    event_id = post(client, token, reworded).json()["event_id"]
+    source = client.get(f"/api/v1/admin/feedback/{event_id}").json()["group"]["id"]
+    _route(app)
+    with app.state.session_factory() as db:
+        deliveries = db.scalar(select(func.count()).select_from(Delivery))
+
+    merged = client.post(
+        f"{path}/merge", json={"source_group_ids": [source]}, headers=write_headers(client)
+    )
+    assert merged.is_success
+    _route(app)
+    detail = client.get(path).json()
+    # Merging is an admin correction: it neither reopens the group nor fires a delivery.
+    assert (detail["status"], detail["reopened"], detail["occurrence_count"]) == (
+        "resolved",
+        None,
+        2,
+    )
+    assert detail["merged_since_resolved"] == 1
+    [row] = client.get("/api/v1/admin/groups", params={"status": "resolved"}).json()["items"]
+    assert row["merged_since_resolved"] == 1
+    with app.state.session_factory() as db:
+        assert db.scalar(select(func.count()).select_from(Delivery)) == deliveries
+    app.state.engine.dispose()
+
+
+def test_a_test_event_in_a_resolved_group_is_not_counted_as_merged_in(tmp_path: Path) -> None:
+    client, app, project, _token = setup(tmp_path)
+    headers = write_headers(client)
+    settings = {"settings": {"deduplication": {"mode": "exact"}}}
+    client.patch(f"/api/v1/projects/{project['id']}", json=settings, headers=headers)
+    send = f"/api/v1/projects/{project['id']}/test-event"
+    first = client.post(send, headers=headers).json()
+    _resolve(client, first["group_id"])
+    assert client.post(send, headers=headers).json()["group_id"] == first["group_id"]
+    detail = client.get(f"/api/v1/admin/groups/{first['group_id']}").json()
+    assert (detail["status"], detail["merged_since_resolved"]) == ("resolved", 0)
     app.state.engine.dispose()

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -14,7 +14,7 @@ from kebivo.admin_feedback import _iso_utc
 from kebivo.admin_groups import STATUSES, _cursor_decode, _cursor_encode, _tag_rows, _utc
 from kebivo.auth import _peer_ip
 from kebivo.errors import error_response
-from kebivo.models import AuditEvent, FeedbackEvent, FeedbackGroup
+from kebivo.models import AuditEvent, FeedbackEvent, FeedbackGroup, FeedbackGroupHistory
 from kebivo.tokens import (
     GAPS_READ_SCOPE,
     MISSING_TOKEN_MESSAGE,
@@ -47,7 +47,31 @@ def check_gaps_read_rate_limit(app: Any, token_id: str | None) -> None:
     )
 
 
-def _serialize(group: FeedbackGroup, event: FeedbackEvent, tags: list[str]) -> dict[str, Any]:
+def _reopened_at(db: Session, ids: list[str]) -> dict[str, datetime]:
+    """When each open group was reopened by a new report, if not triaged since. Same rule as
+    the admin inbox's Reopened chip."""
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(FeedbackGroupHistory.group_id, func.max(FeedbackGroupHistory.created_at))
+        .join(FeedbackGroup, FeedbackGroup.id == FeedbackGroupHistory.group_id)
+        .where(
+            FeedbackGroupHistory.group_id.in_(ids),
+            FeedbackGroup.status == "open",
+            FeedbackGroupHistory.origin_group_id.is_(None),
+            FeedbackGroupHistory.action == "status_changed",
+            FeedbackGroupHistory.actor_type == "system",
+            FeedbackGroupHistory.from_status == "resolved",
+            FeedbackGroupHistory.created_at >= FeedbackGroup.status_changed_at,
+        )
+        .group_by(FeedbackGroupHistory.group_id)
+    ).all()
+    return {group_id: at for group_id, at in rows}
+
+
+def _serialize(
+    group: FeedbackGroup, event: FeedbackEvent, tags: list[str], reopened_at: datetime | None
+) -> dict[str, Any]:
     # Explicit allow-list: never add notes, user_reference, context or other event fields.
     return {
         "id": group.id,
@@ -57,6 +81,7 @@ def _serialize(group: FeedbackGroup, event: FeedbackEvent, tags: list[str]) -> d
         "last_seen_at": _iso_utc(group.last_seen_at),
         "tags": tags[:20],
         "status": group.status,
+        "reopened_at": _iso_utc(reopened_at) if reopened_at else None,
     }
 
 
@@ -124,6 +149,7 @@ def list_gaps(
     rows = db.execute(statement).all()
     page = rows[:limit]
     tags = _tag_rows(db, [group.id for group, _ in page])
+    reopened = _reopened_at(db, [group.id for group, _ in page])
     next_cursor = None
     if len(rows) > limit:
         last = page[-1][0]
@@ -134,7 +160,9 @@ def list_gaps(
         next_cursor = _cursor_encode(values, last.id, digest)
     return {
         "items": [
-            _serialize(group, event, [tag["slug"] for tag in tags[group.id]])
+            _serialize(
+                group, event, [tag["slug"] for tag in tags[group.id]], reopened.get(group.id)
+            )
             for group, event in page
         ],
         "next_cursor": next_cursor,

@@ -336,6 +336,11 @@ button:disabled, button[aria-disabled="true"] { opacity:1; color:#3d4942; backgr
 .group-table .bot-answer { width:0; min-width:100%; }
 .follow-up-warning { color:#6f4200; }
 .follow-up-report q { overflow-wrap:anywhere; }
+.returned-suggestion { margin-top:8px; padding:8px 12px; border-radius:8px; color:#6a5116; background:#fff4d8; font-size:13px; line-height:1.5; max-width:70ch; }
+.returned-suggestion p { margin:0; }
+.returned-suggestion ul { margin:4px 0 0; padding-left:18px; }
+.returned-suggestion q { overflow-wrap:anywhere; }
+.returned-suggestion .text-button { min-height:24px; }
 .badge.expiry-warning { display:inline-block; margin-left:6px; background:#fff1dc; color:#6f4200; }
 .load-more-occurrences { margin-top:14px; }
 .status.status-reopened { margin-right:4px; background:#fff1df; color:#6f4200; }

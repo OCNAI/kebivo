@@ -373,6 +373,25 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
             "resolved_at": _iso_utc(resolved_on) if resolved_on else None,
             "new_occurrences": new or 0,
         }
+    resolved_ids = [group.id for group in candidates if group.status == "resolved"]
+    if resolved_ids:
+        # A resolved group only gains later reports by an administrator merge (a matching
+        # report reopens it instead), or by "Send test event", which is not a real report.
+        later = db.execute(
+            select(FeedbackGroupMember.group_id, func.count())
+            .join(FeedbackEvent, FeedbackEvent.id == FeedbackGroupMember.event_id)
+            .join(FeedbackGroup, FeedbackGroup.id == FeedbackGroupMember.group_id)
+            .where(
+                FeedbackGroupMember.group_id.in_(resolved_ids),
+                FeedbackEvent.created_at
+                > func.coalesce(FeedbackGroup.resolved_at, FeedbackGroup.status_changed_at),
+                ~is_test_event(),
+            )
+            .group_by(FeedbackGroupMember.group_id)
+        ).all()
+        merged = {row[0]: row[1] for row in later}
+        for resolved_id in resolved_ids:
+            result[resolved_id]["merged_since_resolved"] = merged.get(resolved_id, 0)
     if not since:
         return result
     added = db.execute(
