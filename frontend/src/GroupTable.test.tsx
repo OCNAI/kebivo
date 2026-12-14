@@ -27,3 +27,23 @@ describe("possible duplicates", () => {
     expect(badges("s3")).toBeNull();
   });
 });
+
+describe("bot answer line", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  beforeEach(() => { container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
+  afterEach(() => { act(() => root.unmount()); container.remove(); });
+  const lines = (selector: string, id: string) => [...container.querySelectorAll(selector)].find(row => row.querySelector(`a[href="/inbox/groups/${id}"]`))?.querySelector(".bot-answer") ?? null;
+
+  it("shows what the bot said on answered rows only, in the table and the cards", () => {
+    const answer = "The Aero jacket is water resistant. <b>not markup</b>";
+    act(() => root.render(<GroupTable items={[{ ...group("down", "Is the Aero jacket waterproof?"), latest_answer_excerpt: answer }, group("gap", "Do you ship to Canada?")]} />));
+    for (const selector of [".group-table tbody tr", ".group-card"]) {
+      const line = lines(selector, "down");
+      expect(line?.textContent).toBe(`Bot said: ${answer}`);
+      expect(line?.querySelector("q")?.getAttribute("dir")).toBe("auto");
+      expect(line?.querySelector("b")).toBeNull();
+      expect(lines(selector, "gap")).toBeNull();
+    }
+  });
+});

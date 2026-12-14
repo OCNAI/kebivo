@@ -215,10 +215,16 @@ def test_ui_snippets_run_and_match_the_examples(admin: Admin, tmp_path: Path) ->
         {"settings": {"corrections": {"enabled": True}, "deduplication": {"mode": "exact"}}},
     )
     env = {**os.environ, "KEBIVO_URL": APP}
-    for kind in ("knowledge_gap", "knowledge_correction"):
-        snippets = _ui_snippets(kind)
+    for option in ("knowledge_gap", "knowledge_correction", "thumbs_down"):
+        snippets = _ui_snippets(option)
+        kind = "knowledge_gap" if option == "thumbs_down" else option
         assert snippets["sample"] == SAMPLE_QUESTION
         assert json.loads(snippets["JSON"])["event_type"] == kind
+        if option == "thumbs_down":
+            payload = json.loads(snippets["JSON"])
+            assert payload["tags"] == ["thumbs-down"]
+            assert payload["previous_answer"]
+            expected_answer = payload["previous_answer"]
         event_ids = set()
         for name in ("cURL", "Python", "TypeScript"):
             other = admin.project()
@@ -233,6 +239,9 @@ def test_ui_snippets_run_and_match_the_examples(admin: Admin, tmp_path: Path) ->
                     },
                 )
             token = admin.token(other["id"], ["feedback:gap", "feedback:correction"])
+            if option == "thumbs_down":
+                assert '"thumbs-down"' in snippets[name], (name, "missing thumbs-down tag")
+                assert "previous_answer" in snippets[name], (name, "missing rated answer")
             # A builder sends the sample, changes the question and sends again: both land.
             for question in (SAMPLE_QUESTION, "How do I cancel my plan?"):
                 source = snippets[name]
@@ -256,6 +265,14 @@ def test_ui_snippets_run_and_match_the_examples(admin: Admin, tmp_path: Path) ->
             listed = admin.get(f"/admin/feedback?project_id={other['id']}")["items"]
             assert len(listed) == 2, (kind, name)
             assert {item["event_type"] for item in listed} == {kind}, (kind, name)
+            if option == "thumbs_down":
+                details = [admin.event(item["id"]) for item in listed]
+                assert all(
+                    detail["agent_reported"]["previous_answer"] == expected_answer
+                    for detail in details
+                ), (name, listed)
+                slugs = [{tag["slug"] for tag in item["tags"]} for item in listed]
+                assert all("thumbs-down" in tags for tags in slugs), (name, slugs)
             event_ids.update(item["id"] for item in listed)
         assert len(event_ids) == 6
     config = json.loads(_ui_snippets("knowledge_gap")["MCP"])["mcpServers"]["kebivo"]

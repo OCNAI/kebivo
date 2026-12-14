@@ -6,7 +6,20 @@ export type FeedbackKind = 'knowledge_gap' | 'knowledge_correction';
 export const SAMPLE_QUESTION = 'Do you ship to Mexico?';
 export const TOKEN_PLACEHOLDER = '<PROJECT_TOKEN>';
 
-export function sampleBody(kind: FeedbackKind): Record<string, unknown> {
+// `thumbs_down` is a knowledge gap carrying the rated answer, as in
+// docs/report-from-your-app.md#report-a-thumbs-down.
+export type SnippetKind = FeedbackKind | 'thumbs_down';
+
+export function sampleBody(kind: SnippetKind): Record<string, unknown> {
+  if (kind === 'thumbs_down') {
+    return {
+      event_type: 'knowledge_gap',
+      question: SAMPLE_QUESTION,
+      previous_answer: 'We ship to the United States and Canada only.',
+      conversation_id: 'order-support-001',
+      tags: ['thumbs-down'],
+    };
+  }
   return {
     event_type: kind,
     question: SAMPLE_QUESTION,
@@ -21,7 +34,7 @@ export function sampleBody(kind: FeedbackKind): Record<string, unknown> {
   };
 }
 
-export function restSnippets(origin: string, kind: FeedbackKind): Record<'JSON' | 'cURL' | 'Python' | 'TypeScript', string> {
+export function restSnippets(origin: string, kind: SnippetKind): Record<'JSON' | 'cURL' | 'Python' | 'TypeScript', string> {
   const endpoint = `${origin}/api/v1/feedback`;
   const body = JSON.stringify(sampleBody(kind));
   return {

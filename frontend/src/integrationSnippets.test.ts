@@ -19,4 +19,9 @@ describe('integration snippets', () => {
     const body = sampleBody('knowledge_gap');
     expect(body).toMatchObject({ question: 'Do you ship to Mexico?', tags: ['shipping'], previous_answer: expect.any(String), context: expect.any(String), conversation_id: expect.any(String), metadata: { retrieval_top_score: 0.41 } });
   });
+
+  it('sends a thumbs-down as a knowledge gap with the rated answer, as in the reporting guide', () => {
+    expect(sampleBody('thumbs_down')).toEqual({ event_type: 'knowledge_gap', question: 'Do you ship to Mexico?', previous_answer: expect.any(String), conversation_id: expect.any(String), tags: ['thumbs-down'] });
+    expect(JSON.parse(restSnippets('http://127.0.0.1:8000', 'thumbs_down').JSON).tags).toEqual(['thumbs-down']);
+  });
 });

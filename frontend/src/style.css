@@ -330,6 +330,10 @@ button:disabled, button[aria-disabled="true"] { opacity:1; color:#3d4942; backgr
 .group-chips + .follow-up { margin-top:8px; font-size:12px; }
 .group-chips + .follow-up .follow-up-note { max-width:none; overflow:visible; white-space:normal; }
 .follow-up-traffic, .follow-up-report { display:block; margin-top:2px; }
+.bot-answer { display:flex; gap:.25em; max-width:100%; margin-top:4px; overflow:hidden; color:#52645b; font-size:11px; line-height:1.4; white-space:nowrap; } .bot-answer q { min-width:0; overflow:hidden; text-overflow:ellipsis; unicode-bidi:isolate; }
+/* Fill the question cell without widening it. The quote is a flex item, so its box ends at the cell edge
+   instead of running under the Project column (axe then cannot tell the Project text background). */
+.group-table .bot-answer { width:0; min-width:100%; }
 .follow-up-warning { color:#6f4200; }
 .follow-up-report q { overflow-wrap:anywhere; }
 .returned-suggestion { margin-top:8px; padding:8px 12px; border-radius:8px; color:#6a5116; background:#fff4d8; font-size:13px; line-height:1.5; max-width:70ch; }
