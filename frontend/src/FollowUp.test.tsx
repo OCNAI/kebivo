@@ -72,7 +72,7 @@ describe('whether a fix worked', () => {
     const navigate = vi.fn((url: string) => window.history.pushState({}, '', url));
     await act(async () => { root.render(<Inbox path="/inbox" navigate={navigate} />); await tick(); });
     const rows = [...container.querySelectorAll('tbody tr')].map(row => row.textContent ?? '');
-    expect(rows[0]).toContain('Resolved 3 days ago, no new reports since');
+    expect(rows[0]).toContain('Resolved 3 days ago, no exact repeats since');
     expect(rows[0]).toContain('You changed: Added Canada to the FAQ');
     expect(rows[1]).toContain('Reopened');
     expect(rows[1]).toContain(`2 new reports since you resolved it on ${new Date('2026-11-10T12:00:00Z').toLocaleDateString()}`);
@@ -88,8 +88,8 @@ describe('whether a fix worked', () => {
     expect([...container.querySelectorAll('.status-toggle')].map(button => button.textContent)).toEqual(['Open 1', 'In progress 0', 'Resolved 1', 'Dismissed 0', 'Reopened 1']);
   });
 
-  it('uses neutral copy when a report is merged into a resolved group in the inbox and detail', async () => {
-    const merged = { ...quiet, last_seen_at: daysAgo(1), reports_since_resolved: 2 };
+  it('counts reports merged into a resolved group in the inbox and detail', async () => {
+    const merged = { ...quiet, last_seen_at: daysAgo(1), reports_since_resolved: 2, merged_since_resolved: 1 };
     globalThis.fetch = vi.fn(async input => {
       const url = String(input);
       if (url.endsWith('/projects?limit=100')) return new Response(JSON.stringify({ items: [] }));
@@ -102,13 +102,23 @@ describe('whether a fix worked', () => {
     await act(async () => { root.render(<Inbox path="/inbox" navigate={() => {}} />); await tick(); });
     const followUps = [...container.querySelectorAll('.follow-up')].map(node => node.textContent ?? '');
     expect(followUps.length).toBeGreaterThanOrEqual(2); // table row and responsive card
-    expect(followUps.every(text => text.includes('A report was added to this group after it was resolved. Review this group before deciding whether the fix held.'))).toBe(true);
-    expect(followUps.join(' ')).not.toMatch(/no new reports|other report/i);
+    expect(followUps.every(text => text.includes('1 report since you resolved it (merged in). Review them, and reopen the group if the fix did not hold.'))).toBe(true);
+    expect(followUps.join(' ')).not.toMatch(/no (new|exact)|other report/i);
 
     await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await tick(); });
     const detailFollowUp = container.querySelector('.follow-up')?.textContent ?? '';
-    expect(detailFollowUp).toContain('A report was added to this group after it was resolved. Review this group before deciding whether the fix held.');
-    expect(detailFollowUp).not.toMatch(/no new reports|other report/i);
+    expect(detailFollowUp).toContain('1 report since you resolved it (merged in).');
+    expect(detailFollowUp).not.toMatch(/no (new|exact)|other report/i);
+  });
+
+  it('does not count a later test event as a merged report', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<FollowUp group={{ ...quiet, last_seen_at: daysAgo(1), reports_since_resolved: 4, merged_since_resolved: 0 }} />); });
+      expect(container.textContent).toContain('Resolved 3 days ago, no exact repeats since');
+      expect(container.textContent).not.toContain('merged in');
+    } finally { act(() => root.unmount()); container.remove(); }
   });
 
   it('links the 7-day tiles to the filtered inbox', async () => {
@@ -130,7 +140,7 @@ describe('whether a fix worked', () => {
     const resolved = [...container.querySelectorAll<HTMLButtonElement>('.group-status button')].find(button => button.textContent === 'Resolved')!;
     await act(async () => { resolved.click(); await tick(); await tick(); });
     expect(requests.filter(request => request.method === 'PATCH').map(request => request.body)).toEqual([{ status: 'resolved' }]);
-    expect(container.querySelector('h1 + button + .group-chips + .follow-up')?.textContent).toContain('no new reports since');
+    expect(container.querySelector('h1 + button + .group-chips + .follow-up')?.textContent).toContain('no exact repeats since');
     const input = container.querySelector<HTMLInputElement>('#resolve-change')!;
     expect(container.querySelector('label[for="resolve-change"]')?.textContent).toBe('What did you change? (optional)');
     expect(document.activeElement).toBe(input);
@@ -150,6 +160,6 @@ describe('whether a fix worked', () => {
     await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Skip')!.click(); });
     expect(container.querySelector('#resolve-change')).toBeNull();
     expect(requests.some(request => request.method === 'POST')).toBe(false);
-    expect(container.textContent).toContain('no new reports since');
+    expect(container.textContent).toContain('no exact repeats since');
   });
 });

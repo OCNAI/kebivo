@@ -149,6 +149,8 @@ export function GroupDetail({
   const [shownCopies, setShownCopies] = React.useState<Record<string, boolean>>({});
   const resolveChangeRef = React.useRef<HTMLInputElement | null>(null);
   const [similar, setSimilar] = React.useState<{ group_id:string; question_excerpt:string; score:number }[] | null>(null);
+  // A fixed question that came back in other words opens its own group; point the two at each other.
+  const [returned, setReturned] = React.useState<{ group_id: string; question_excerpt: string; resolved_at: string | null }[]>([]);
   const triggerRef = React.useRef<HTMLElement | null>(null);
   const dialogRef = React.useRef<HTMLElement | null>(null);
   function openDialog(kind: "merge" | "split" | "delete", trigger: HTMLElement, eventId?: string, preselected: string[] = []) {
@@ -164,7 +166,7 @@ export function GroupDetail({
   }
   function closeDialog() {
     setDialog(null);
-    requestAnimationFrame(() => triggerRef.current?.focus());
+    requestAnimationFrame(() => (triggerRef.current ?? document.getElementById("group-title"))?.focus());
   }
   React.useEffect(() => {
     if (dialog) dialogRef.current?.focus();
@@ -183,6 +185,7 @@ export function GroupDetail({
   const reload = React.useCallback(async () => {
     setLoading(true);
     setError("");
+    setReturned([]);
     try {
       const [g, e, h, d] = await Promise.all([
         apiRequest<Group>(`admin/groups/${groupId}`),
@@ -202,6 +205,23 @@ export function GroupDetail({
       setOlderHistory(Boolean(h.next_cursor));
       setDeliveries(d.items);
       setDeliveryCursor(d.next_cursor ?? null);
+      if (g.status === "resolved" || g.status === "open") {
+        apiRequest<{ items: typeof returned }>(`admin/groups/${groupId}/similar?since_resolved=true`)
+          .then(page => setReturned(Array.isArray(page.items) ? page.items : []))
+          .catch(() => undefined); // Only a hint: the page works without it.
+      }
+      // "Review" on a new group's page lands here, on the resolved group, with the merge dialog open.
+      const params = new URLSearchParams(window.location.search);
+      const mergeFrom = params.get("merge");
+      if (mergeFrom) {
+        params.delete("merge");
+        window.history.replaceState(window.history.state, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
+        triggerRef.current = null;
+        setSourceIds([mergeFrom]);
+        setMergeQuery("");
+        setMergeLoading(true);
+        setDialog("merge");
+      }
     } catch (x) {
       setError(x instanceof Error ? x.message : "Could not load group.");
     } finally {
@@ -343,6 +363,13 @@ export function GroupDetail({
             </h1>
             <button className="text-button" aria-expanded={questionExpanded} onClick={() => setQuestionExpanded(value => !value)}>{questionExpanded ? "Show less" : "Show full question"}</button>
             <div className="group-chips"><span className="scope-chip">{group.project.name} {group.project.is_sample && <SampleBadge />}</span><span className="scope-chip">{group.event_type.replaceAll("_", " ")}</span><span className={`status status-${group.status}`}>{statusLabels[group.status] ?? group.status}</span></div><FollowUp group={group} />
+            {returned.length > 0 && (group.status === "resolved" ? <div className="returned-suggestion">
+              <p>{returned.length} new {returned.length === 1 ? "question" : "questions"} since you resolved it might be the same:</p>
+              <ul>{returned.map(item => <li key={item.group_id}><q className="safe-text" dir="auto">{item.question_excerpt}</q> <button type="button" className="text-button" aria-label={`Review: ${item.question_excerpt}`} onClick={e => openDialog("merge", e.currentTarget, undefined, [item.group_id])}>Review</button></li>)}</ul>
+            </div> : <div className="returned-suggestion">
+              <p>Similar to {returned.length === 1 ? "a resolved group" : "resolved groups"}:</p>
+              <ul>{returned.map(item => <li key={item.group_id}><q className="safe-text" dir="auto">{item.question_excerpt}</q>{item.resolved_at && <> (resolved <time dateTime={item.resolved_at} title={exactDate(item.resolved_at)}>{new Date(item.resolved_at).toLocaleDateString()}</time>)</>} <button type="button" className="text-button" aria-label={`Review: ${item.question_excerpt}`} onClick={() => navigate(`/inbox/groups/${item.group_id}?merge=${groupId}`)}>Review</button></li>)}</ul>
+            </div>)}
             <p className="subtle">{group.occurrence_count} {group.occurrence_count === 1 ? "report" : "reports"}</p>
           </div>
         </div>
