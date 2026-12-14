@@ -26,13 +26,24 @@ from kebivo.models import (
     FeedbackGroupNote,
     Tag,
 )
+from kebivo.tests.test_feedback_submission import post
+from kebivo.tests.test_group_follow_up import QUESTION, _group, _resolve
 from kebivo.tests.test_mcp import running  # noqa: F401
-from kebivo.tests.test_projects import make_client
+from kebivo.tests.test_projects import make_client, write_headers
 from kebivo.tests.test_tokens import create_project, issue_token
 from kebivo.tokens import CORRECTION_SCOPE, GAP_SCOPE, GAPS_READ_SCOPE
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
-FIELDS = {"id", "question", "occurrence_count", "first_seen_at", "last_seen_at", "tags", "status"}
+FIELDS = {
+    "id",
+    "question",
+    "occurrence_count",
+    "first_seen_at",
+    "last_seen_at",
+    "tags",
+    "status",
+    "reopened_at",
+}
 
 
 def seed(app: FastAPI, project_id: str, rows: list[tuple[str, str, int, int]]) -> list[str]:
@@ -264,3 +275,29 @@ def test_mcp_invalid_arguments_are_tool_errors(
 
     result = asyncio.run(call())
     assert result.is_error
+
+
+def test_reopened_at_marks_a_group_that_came_back_until_it_is_triaged(tmp_path: Path) -> None:
+    client, app, project, reader = setup(tmp_path)
+    writer = issue_token(client, project["id"], "writer", [GAP_SCOPE]).json()["token"]
+    group_id = _group(client, project["id"], writer)
+    post(client, writer, {"event_type": "knowledge_gap", "question": "Is there a student plan?"})
+
+    def items() -> dict[str, Any]:
+        response = TestClient(app).get("/api/v1/groups", headers=bearer(reader))
+        return {item["question"]: item for item in response.json()["items"]}
+
+    assert {item["reopened_at"] for item in items().values()} == {None}
+    _resolve(client, group_id)
+    post(client, writer, QUESTION)
+    came_back = items()[QUESTION["question"]]
+    assert came_back["status"] == "open" and came_back["reopened_at"]
+    assert came_back["reopened_at"] >= came_back["first_seen_at"]
+    assert items()["Is there a student plan?"]["reopened_at"] is None
+    # Triaged again, it is ordinary open work, matching the admin inbox's Reopened chip.
+    path = f"/api/v1/admin/groups/{group_id}"
+    headers = write_headers(client)
+    assert client.patch(path, json={"status": "in_progress"}, headers=headers).is_success
+    assert client.patch(path, json={"status": "open"}, headers=headers).is_success
+    assert items()[QUESTION["question"]]["reopened_at"] is None
+    app.state.engine.dispose()

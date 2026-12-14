@@ -133,7 +133,8 @@ The result's `structuredContent` (also sent as JSON text in `content`):
       "first_seen_at": "2026-11-16T08:16:35.420900+00:00",
       "last_seen_at": "2026-11-16T08:16:35.666357+00:00",
       "tags": ["api"],
-      "status": "open"
+      "status": "open",
+      "reopened_at": null
     }
   ],
   "next_cursor": "eyJ2IjpbMywi…"

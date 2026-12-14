@@ -135,6 +135,7 @@ _GAP_ITEM = {
         "last_seen_at": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "status": {"type": "string"},
+        "reopened_at": {"type": ["string", "null"]},
     },
     "required": [
         "id",

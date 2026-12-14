@@ -118,6 +118,42 @@ test('setup, inbox, and group detail have no serious or critical axe violations'
   process.stdout.write(`AXE_RESULTS ${JSON.stringify(axeResults)}\n`);
 });
 
+test('resolved and new reworded-question hints work at 390px with axe', async ({ page, baseURL }) => {
+  const { admin, api } = await loginApi(baseURL!);
+  const project = await admin.call<{ id: string }>('POST', '/projects', { name: 'Shipping return', slug: `shipping-return-${Date.now()}` });
+  const token = (await admin.call<{ token: string }>('POST', `/projects/${project.id}/tokens`, { name: 'Shipping return token' })).token;
+  const groups = () => admin.call<{ items: { id: string; representative: { question_excerpt: string } }[] }>('GET', `/admin/groups?project_id=${project.id}`);
+  await submitGap(api, token, 'Do you ship to Canada?', ['shipping']);
+  await expect.poll(async () => (await groups()).items.length).toBe(1);
+  const resolvedId = (await groups()).items[0].id;
+  await admin.call('PATCH', `/admin/groups/${resolvedId}`, { status: 'resolved' });
+  await submitGap(api, token, 'Can you deliver to Canada?', ['shipping']);
+  await expect.poll(async () => (await groups()).items.length).toBe(2);
+  const newId = (await groups()).items.find(group => group.id !== resolvedId)!.id;
+
+  await allowInlineStylesForContrastCheck(page);
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [id, hint] of [
+    [resolvedId, '1 new question since you resolved this might be the same'],
+    [newId, 'Similar to a resolved group'],
+  ]) {
+    await page.goto(`/inbox/groups/${id}`);
+    await expect(page.locator('.returned-suggestion')).toContainText(hint);
+    expect((await page.locator('.returned-suggestion .text-button').first().boundingBox())!.height, `${hint}: Review touch target`).toBeGreaterThanOrEqual(24);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${hint}: no sideways scroll`).toBeLessThanOrEqual(390);
+    const axe = await new AxeBuilder({ page }).analyze();
+    expect(axe.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical'), hint).toEqual([]);
+  }
+  await page.locator('.returned-suggestion').getByRole('button', { name: 'Review: Do you ship to Canada?' }).click();
+  await expect(page).toHaveURL(new RegExp(`/inbox/groups/${resolvedId}`));
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel(/Can you deliver to Canada\?/)).toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Confirm merge' })).toBeEnabled();
+  await api.dispose();
+});
+
 test('long answers come first, are clamped and open with the keyboard', async ({ browser, baseURL }) => {
   const { admin, api } = await loginApi(baseURL!);
   const project = await admin.call<{ id: string }>('POST', '/projects', { name: 'Long answers', slug: `long-answers-${Date.now()}` });

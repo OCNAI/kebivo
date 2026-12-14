@@ -169,18 +169,50 @@ def _delivery_summaries(db: Session, ids: list[str]) -> dict[str, dict[str, int]
     return result
 
 
+def _latest_answers(db: Session, ids: list[str]) -> dict[str, str]:
+    """Excerpt of the newest bot answer (``previous_answer``) reported in each group.
+
+    One windowed statement per page; only the first 281 characters leave SQLite.
+    """
+    if not ids:
+        return {}
+    ranked = (
+        select(
+            FeedbackGroupMember.group_id,
+            func.substr(FeedbackEvent.previous_answer, 1, 281).label("answer"),
+            func.row_number()
+            .over(
+                partition_by=FeedbackGroupMember.group_id,
+                order_by=(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc()),
+            )
+            .label("rank"),
+        )
+        .join(FeedbackEvent, FeedbackEvent.id == FeedbackGroupMember.event_id)
+        .where(
+            FeedbackGroupMember.group_id.in_(ids),
+            FeedbackEvent.previous_answer.is_not(None),
+            FeedbackEvent.previous_answer != "",
+        )
+        .subquery()
+    )
+    rows = db.execute(select(ranked.c.group_id, ranked.c.answer).where(ranked.c.rank == 1))
+    return {cast(str, group_id): _excerpt(cast(str, answer)) for group_id, answer in rows}
+
+
 def _row(
     group: FeedbackGroup,
     project: Project,
     event: FeedbackEvent,
     tags: list[dict[str, Any]],
     summary: dict[str, int],
+    answer: str | None = None,
 ) -> dict[str, Any]:
     return {
         "id": group.id,
         "project": _project(project),
         "event_type": group.event_type,
         "representative": {"event_id": event.id, "question_excerpt": event.question[:280]},
+        "latest_answer_excerpt": answer,
         "tags": [{"slug": tag["slug"], "name": tag["name"]} for tag in tags[:20]],
         "tags_more": len(tags) > 20,
         "status": group.status,
@@ -341,6 +373,25 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
             "resolved_at": _iso_utc(resolved_on) if resolved_on else None,
             "new_occurrences": new or 0,
         }
+    resolved_ids = [group.id for group in candidates if group.status == "resolved"]
+    if resolved_ids:
+        # A resolved group only gains later reports by an administrator merge (a matching
+        # report reopens it instead), or by "Send test event", which is not a real report.
+        later = db.execute(
+            select(FeedbackGroupMember.group_id, func.count())
+            .join(FeedbackEvent, FeedbackEvent.id == FeedbackGroupMember.event_id)
+            .join(FeedbackGroup, FeedbackGroup.id == FeedbackGroupMember.group_id)
+            .where(
+                FeedbackGroupMember.group_id.in_(resolved_ids),
+                FeedbackEvent.created_at
+                > func.coalesce(FeedbackGroup.resolved_at, FeedbackGroup.status_changed_at),
+                ~is_test_event(),
+            )
+            .group_by(FeedbackGroupMember.group_id)
+        ).all()
+        merged = {row[0]: row[1] for row in later}
+        for resolved_id in resolved_ids:
+            result[resolved_id]["merged_since_resolved"] = merged.get(resolved_id, 0)
     if not since:
         return result
     added = db.execute(
@@ -535,6 +586,7 @@ def install_admin_group_routes(app: Any) -> None:
         ids = [group.id for group, _, _ in page]
         tags_by_group = _tag_rows(db, ids)
         summaries = _delivery_summaries(db, ids)
+        answers = _latest_answers(db, ids)
         follow = _follow_up(db, [group for group, _, _ in page])
         since_resolved = _reports_since_resolved(
             db, [(group, project) for group, project, _ in page if group.status == "resolved"]
@@ -556,7 +608,14 @@ def install_admin_group_routes(app: Any) -> None:
         return {
             "items": [
                 {
-                    **_row(group, project, event, tags_by_group[group.id], summaries[group.id]),
+                    **_row(
+                        group,
+                        project,
+                        event,
+                        tags_by_group[group.id],
+                        summaries[group.id],
+                        answers.get(group.id),
+                    ),
                     **follow[group.id],
                 }
                 for group, project, event in page
@@ -651,6 +710,7 @@ def install_admin_group_routes(app: Any) -> None:
         }
         tags = _tag_rows(db, [group.id for group in top])
         deliveries = _delivery_summaries(db, [group.id for group in top])
+        answers = _latest_answers(db, [group.id for group in top])
         return {
             "total_groups": total_groups,
             "total_events": total_events,
@@ -668,6 +728,7 @@ def install_admin_group_routes(app: Any) -> None:
                     events[group.representative_event_id],
                     tags[group.id],
                     deliveries[group.id],
+                    answers.get(group.id),
                 )
                 for group in top
             ],
@@ -699,7 +760,14 @@ def install_admin_group_routes(app: Any) -> None:
             .order_by(FeedbackGroupNote.created_at.desc(), FeedbackGroupNote.id.desc())
         ).all()
         return {
-            **_row(group, project, event, tags, _delivery_summaries(db, [group.id])[group.id]),
+            **_row(
+                group,
+                project,
+                event,
+                tags,
+                _delivery_summaries(db, [group.id])[group.id],
+                _latest_answers(db, [group.id]).get(group.id),
+            ),
             "representative": {
                 "event_id": event.id,
                 "question": event.question,
