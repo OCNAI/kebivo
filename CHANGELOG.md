@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- An inbox row now shows what your bot answered, as "Bot said: …" under the question, when a report in the group sent a `previous_answer`. Before, a thumbs-down report looked the same as an unanswered question unless you spotted the tag. The group list, detail and dashboard summary rows return the newest answer as `latest_answer_excerpt`, up to 280 characters.
+- The **Connect an application** panel has a **Wrong answer (thumbs-down)** example: a knowledge gap with the rated answer as `previous_answer` and the tag `thumbs-down`, as in [Report from your own app](docs/report-from-your-app.md#report-a-thumbs-down).
+
 ## 0.6.0 — 2026-12-12
 
 See whether your bot is still reporting, and catch the misses your model answers anyway: each project shows its last real report, a resolved group says whether the project kept reporting, and new REST recipes report turns with no sources and answers your user rated thumbs-down.

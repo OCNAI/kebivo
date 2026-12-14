@@ -27,6 +27,14 @@ describe('P7 settings and integration',()=>{
     act(()=>root.render(<ConnectPanel correctionsEnabled={false}/>));
     expect(host.textContent).not.toContain('Bad\n"name');expect(host.textContent).toContain('Bearer $KEBIVO_TOKEN');expect(host.textContent).toContain('<PROJECT_TOKEN>');expect(host.textContent).not.toContain('kebivo_pt_');
   });
+  it('offers a thumbs-down example even when corrections are off',()=>{
+    host=document.createElement('div');document.body.append(host);root=createRoot(host);
+    act(()=>root.render(<ConnectPanel correctionsEnabled={false}/>));
+    const option=[...host.querySelectorAll<HTMLButtonElement>('.event-type-toggle button')].find(button=>button.textContent==='Wrong answer (thumbs-down)')!;
+    expect(option.disabled).toBe(false);expect(host.textContent).not.toContain('thumbs-down"');
+    act(()=>option.click());
+    expect(option.getAttribute('aria-pressed')).toBe('true');expect(host.querySelector('.snippet-code')?.textContent).toContain('"thumbs-down"');expect(host.querySelector('.snippet-code')?.textContent).toContain('previous_answer');
+  });
   it('uses a safe local origin when the browser origin contains whitespace or quotes',()=>{
     host=document.createElement('div');document.body.append(host);root=createRoot(host);Object.defineProperty(window,'location',{configurable:true,value:{origin:"https://bad' origin"}});
     act(()=>root.render(<ConnectPanel correctionsEnabled/>));expect(host.textContent).toContain('http://127.0.0.1:8000/api/v1/feedback');
