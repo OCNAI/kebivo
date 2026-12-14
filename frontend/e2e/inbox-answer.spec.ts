@@ -33,12 +33,22 @@ test('inbox shows the newest answer as safe one-line text on desktop and phone',
   await expect(answerLine.locator('q')).toHaveAttribute('dir', 'auto');
   await expect(answerLine.locator('b')).toHaveCount(0);
 
-  const desktop = await answerLine.evaluate(element => ({
+  const desktop = await answerLine.locator('q').evaluate(element => ({
     overflow: getComputedStyle(element).overflow,
     textOverflow: getComputedStyle(element).textOverflow,
     whiteSpace: getComputedStyle(element).whiteSpace,
   }));
   expect(desktop).toEqual({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+  // The quote's box must stay inside the question cell, not run under the Project column.
+  const fit = await answerLine.locator('q').evaluate(element => {
+    const line = element.getBoundingClientRect();
+    const cell = element.closest('td')!;
+    const box = cell.getBoundingClientRect();
+    const style = getComputedStyle(cell);
+    return { left: line.left - (box.left + parseFloat(style.paddingLeft)), right: (box.right - parseFloat(style.paddingRight)) - line.right };
+  });
+  expect(fit.left).toBeGreaterThanOrEqual(-0.5);
+  expect(fit.right).toBeGreaterThanOrEqual(-0.5);
 
   await page.setViewportSize({ width: 390, height: 844 });
   const card = page.locator('.group-card').filter({ hasText: question });
