@@ -210,15 +210,19 @@ Leave it running and open `http://127.0.0.1:8000`, including the setup link from
 
 Feedback is not encrypted at rest. Use disk or volume encryption if your policy needs it. On the zero-config path, `ENCRYPTION_KEY` sits beside the ciphertext it protects: anyone with a whole-volume copy can read stored destination and LLM secrets. That is the tradeoff for a local trial without an env file. For ongoing use, keep the matching keys separately from database-only backups. An existing database restored without its keys refuses to start; replacing `SECRET_KEY` invalidates every project token, and replacing `ENCRYPTION_KEY` makes stored secrets unreadable.
 
-To move a one-command install to managed keys, copy its existing key file before stopping the container, keep the copy private, then restart the **same volume** with the env file. Do not generate new values:
+To move a one-command install to managed keys, copy its existing key file before stopping the container, keep the copy private, then restart the **same volume** with the env file. Do not generate new values. `docker rm` forgets the options the container was started with, so first note any `-e`, `--env-file` or `-p` options you added, such as `ALLOWED_ORIGINS` or `TRUSTED_PROXY_IPS`, and repeat them in the new `docker run`. The first command prints the container's environment. It also lists variables the image sets itself, such as `PATH`, `DATABASE_URL` and `KEBIVO_SECRETS_FILE`; don't repeat those:
 
 ```sh
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' kebivo
 (umask 077; docker cp kebivo:/data/kebivo-secrets.env ./kebivo.env && chmod 600 ./kebivo.env)
 docker stop kebivo
 docker rm kebivo
+# Add your own -e / --env-file options, and change -p if yours differs.
 docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data \
   --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.6.1
 ```
+
+You can also move your `-e` settings into `kebivo.env`: the new container reads that file.
 
 After verifying the restart and a database-only backup, keep `kebivo.env` in your managed secret storage. To make a whole-volume copy independent of the keys, remove `/data/kebivo-secrets.env` from the volume only after confirming the env file supplies **both** keys on restart. If an environment key is omitted, the remaining file key is still used. If the environment sets a key to a different value from the one in `/data/kebivo-secrets.env`, the container refuses to start and names the variable. To change a key on purpose, delete that line from the file first.
 
@@ -272,11 +276,18 @@ docker exec kebivo python -m scripts.sqlite_maintenance backup > "$backup_file"
 docker cp kebivo:/data/kebivo-secrets.env ./kebivo.env && chmod 600 ./kebivo.env
 ```
 
-After the backup succeeds, replace `0.6.1` below with the release tag you are upgrading to (shown here for a 0.6.0 install), then pull and start that image with the same named volume:
+`docker rm` forgets the options the container was started with. Before you stop it, note any `-e`, `--env-file` or `-p` options you added, such as `ALLOWED_ORIGINS` or `TRUSTED_PROXY_IPS`. Without them, sign-in at your public URL fails, or every client behind your proxy shares one rate limit. This prints the container's environment. It also lists variables the image sets itself, such as `PATH`, `DATABASE_URL` and `KEBIVO_SECRETS_FILE`; don't repeat those:
+
+```sh
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' kebivo
+```
+
+After the backup succeeds, replace `0.6.1` below with the release tag you are upgrading to (shown here for a 0.6.0 install), then pull and start that image with the same named volume and your options:
 
 ```sh
 docker pull ghcr.io/ocnai/kebivo:0.6.1
 docker stop kebivo && docker rm kebivo
+# Add your own -e / --env-file options, and change -p if yours differs.
 docker run -d --name kebivo -p 127.0.0.1:8000:8000 \
   -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.1
 curl --retry 30 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
