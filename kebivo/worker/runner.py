@@ -1256,12 +1256,15 @@ class Worker:
         assert member is not None
         group = db.get(FeedbackGroup, member.group_id)
         assert group is not None
-        tag_names = db.scalars(
-            select(Tag.name)
+        tag_rows = db.execute(
+            select(Tag.name, Tag.slug)
             .join(FeedbackEventTag, FeedbackEventTag.tag_id == Tag.id)
             .where(FeedbackEventTag.event_id == event.id)
             .order_by(Tag.name)
         ).all()
+        tag_names = [row.name for row in tag_rows]
+        # Match the slug: an older row can show "kebivo-test" under another display name.
+        is_test = any(row.slug == TEST_EVENT_TAG for row in tag_rows)
         return payload_v1(
             delivery_id=identifier,
             event_id=event.id,
@@ -1271,14 +1274,14 @@ class Worker:
             question=event.question,
             correction=event.correction,
             context=event.context,
-            tags=list(tag_names),
+            tags=tag_names,
             created_at=event.created_at,
             group_id=group.id,
             occurrence_count=group.occurrence_count,
             conversation_id=event.conversation_id,
             source_event_id=event.source_event_id,
-            reopened=member.triggered_reopen and TEST_EVENT_TAG not in tag_names,
-            test=TEST_EVENT_TAG in tag_names,
+            reopened=member.triggered_reopen and not is_test,
+            test=is_test,
         )
 
     async def _deliver(self, identifier: str, trigger: Literal["auto", "manual"] = "auto") -> None:

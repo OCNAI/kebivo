@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from kebivo.tests.test_feedback_submission import post, setup
@@ -155,7 +156,12 @@ def test_merging_a_reopened_group_does_not_mark_the_target_reopened(tmp_path: Pa
     app.state.engine.dispose()
 
 
-def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Path) -> None:
+# An older "kebivo-test" tag row can carry another display name, e.g. one a client sent before
+# ingest dropped the tag. The test event reuses that row and must still count as a test.
+@pytest.mark.parametrize("legacy_name", [None, "Kebivo Test"])
+def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(
+    tmp_path: Path, legacy_name: str | None
+) -> None:
     from sqlalchemy import select
 
     from kebivo.models import (
@@ -164,7 +170,9 @@ def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Pa
         FeedbackEvent,
         RoutingRule,
         RoutingRuleDestination,
+        Tag,
     )
+    from kebivo.star_prompt import is_test_event
     from kebivo.worker.runner import Worker
 
     client, app, project, _token = setup(tmp_path)
@@ -190,6 +198,8 @@ def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Pa
         db.add_all([destination, rule])
         db.flush()
         db.add(RoutingRuleDestination(rule_id=rule.id, destination_id=destination.id))
+        if legacy_name is not None:
+            db.add(Tag(project_id=project["id"], name=legacy_name, slug="kebivo-test"))
         db.commit()
     worker = Worker(factory, app.state.settings)
 
@@ -214,5 +224,50 @@ def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Pa
         event = db.get(FeedbackEvent, again["event_id"])
         assert event is not None
         payload = worker._event_message(db, "delivery", event)
+        tests = db.scalars(select(FeedbackEvent.id).where(is_test_event())).all()
     assert payload["test"] is True and payload["reopened"] is False
+    assert sorted(tests) == sorted([first["event_id"], again["event_id"]])
+    app.state.engine.dispose()
+
+
+def assert_real_report(app: Any, event_id: str, tags: list[str]) -> None:
+    """A client's "kebivo-test" tag is dropped, so the report is not a test."""
+    from sqlalchemy import select
+
+    from kebivo.models import FeedbackEvent, FeedbackEventTag, Tag
+    from kebivo.worker.runner import Worker
+
+    factory = app.state.session_factory
+    with factory() as db:
+        stored = db.scalars(
+            select(Tag.slug)
+            .join(FeedbackEventTag, FeedbackEventTag.tag_id == Tag.id)
+            .where(FeedbackEventTag.event_id == event_id)
+            .order_by(Tag.slug)
+        ).all()
+        assert stored == tags
+        event = db.get(FeedbackEvent, event_id)
+        assert event is not None
+        payload = Worker(factory, app.state.settings)._event_message(db, "delivery", event)
+    assert payload["test"] is False
+
+
+def test_client_test_tag_is_ignored_on_rest_reports(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    group_id = _group(client, project["id"], token)
+    _resolve(client, group_id)
+    path = f"/api/v1/admin/groups/{group_id}"
+    other = {"event_type": "knowledge_gap", "question": "Is there a student discount?"}
+    sent = post(client, token, {**other, "tags": ["Kebivo Test", "shipping"]})
+    assert sent.status_code == 202
+    assert_real_report(app, sent.json()["event_id"], ["shipping"])
+    detail = client.get(path).json()
+    assert (detail["status"], detail["reports_since_resolved"]) == ("resolved", 1)
+
+    sent = post(client, token, {**QUESTION, "tags": ["kebivo-test"]})
+    assert sent.status_code == 202
+    assert_real_report(app, sent.json()["event_id"], [])
+    assert client.get(path).json()["status"] == "open"
+    row = _row(client, group_id, reopened="true")
+    assert row is not None and row["reopened"]
     app.state.engine.dispose()

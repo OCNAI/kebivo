@@ -378,7 +378,7 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
                 payload,
                 key,
                 submitted_via="mcp",
-                client_ip=ctx.request.client.host if ctx.request.client else "unknown",
+                client_ip=ctx.request.state.mcp_peer_ip,
             )
         except InvalidSubmission as exc:
             return _validation_error(
@@ -440,9 +440,10 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
 
     async def endpoint(scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
+        peer_ip = _peer_ip(request)
         try:
             app.state.feedback_limiter.check(
-                "ip", _peer_ip(request), app.state.settings.feedback_rate_limit_per_ip
+                "ip", peer_ip, app.state.settings.feedback_rate_limit_per_ip
             )
         except HTTPException as exc:
             response = error_response(
@@ -488,7 +489,7 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
             response.headers["Allow"] = "POST"
             await response(scope, receive, send)
             return
-        scope.setdefault("state", {})["mcp_principal"] = principal
+        scope.setdefault("state", {}).update(mcp_principal=principal, mcp_peer_ip=peer_ip)
         await sdk_app(scope, receive, send)
 
     class ExactEndpoint:

@@ -386,6 +386,7 @@ def install_project_routes(app: Any) -> None:
                 submitted_via="rest",
                 client_ip=_peer_ip(request),
                 apply_ip_limit=False,
+                test_event=True,
             )
         except RateLimited as exc:
             raise HTTPException(
