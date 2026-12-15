@@ -29,8 +29,11 @@ type:
 	uv run mypy sdk/python/kebivo_client
 	cd frontend && npm run typecheck
 
+# Parallel by default; `make test PYTEST_ARGS=` runs pytest serially.
+PYTEST_ARGS ?= -n auto
+
 test:
-	uv run pytest
+	uv run pytest $(PYTEST_ARGS)
 	cd frontend && npm test -- --run
 	cd sdk/typescript && node --test
 

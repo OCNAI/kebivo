@@ -47,7 +47,7 @@ uv run python -m kebivo.cli bootstrap --email admin@example.org
 | `make lint` | `ruff check` and `ruff format --check` for Python, and ESLint for the frontend. |
 | `make format` | `ruff format` for Python, over the same paths `make lint` checks. |
 | `make type` | mypy (strict) and `tsc`. |
-| `make test` | pytest and Vitest. |
+| `make test` | pytest (in parallel, one worker per CPU, with `pytest-xdist`) and Vitest. `make test PYTEST_ARGS=` runs pytest serially; `uv run pytest kebivo/tests/test_x.py` runs one file. |
 | `make migrations` | Applies every migration to a temporary SQLite file. |
 | `make audit` | Audits what the image ships: the locked third-party Python runtime packages (exported from `uv.lock`, without the local project or dev tools) with `pip-audit`, and the frontend runtime npm packages with `npm audit`, failing on high or critical advisories. Frontend build and test tools (Vite, Vitest, ESLint) never reach the image; they also fail on high or critical advisories, except the unfixed ones listed in `scripts/npm-audit-gate.py`. Run it when dependencies change. Needs network access. |
 | `make docs` | Builds the MkDocs Material site from `docs/` into `site/` with `--strict` (warnings fail) and checks README links. Needs network access the first time to fetch the pinned MkDocs packages. |
