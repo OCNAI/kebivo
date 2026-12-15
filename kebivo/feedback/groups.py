@@ -16,8 +16,8 @@ from kebivo.models import (
     now_utc,
 )
 
-# "Send test event" adds this tag. A client can add it too, which hides a nudge, keeps
-# the report from reopening a resolved group, and marks its deliveries as tests.
+# Only "Send test event" adds this tag; ingest drops it from client reports. It hides a
+# nudge, keeps the report from reopening a resolved group, and marks its deliveries as tests.
 TEST_EVENT_TAG = "kebivo-test"
 
 

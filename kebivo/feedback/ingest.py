@@ -13,6 +13,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
+from kebivo.feedback.groups import TEST_EVENT_TAG
 from kebivo.feedback.schemas import CorrectionSubmission, FeedbackSubmission, GapSubmission
 from kebivo.feedback.service import (
     IdempotencyConflict,
@@ -20,6 +21,7 @@ from kebivo.feedback.service import (
     submit_feedback,
     validate_idempotency_key,
 )
+from kebivo.feedback.tags import normalize_tag_v1
 from kebivo.feedback_limits import FixedWindowLimiter
 from kebivo.models import Project
 from kebivo.tokens import ProjectTokenPrincipal, ScopeRequired, authorize_feedback
@@ -84,6 +86,7 @@ async def ingest(
     submitted_via: str,
     client_ip: str,
     apply_ip_limit: bool = True,
+    test_event: bool = False,
     _submit: Callable[..., SubmissionResult] = submit_feedback,
 ) -> SubmissionResult:
     """Authorize, validate, rate-limit, then commit one feedback event."""
@@ -116,6 +119,10 @@ async def ingest(
         submission: FeedbackSubmission = model.model_validate(payload)
     except ValidationError as exc:
         raise InvalidSubmission(exc.errors()) from None
+    if not test_event:
+        # Only "Send test event" may mark a report as a test; a client's copy is dropped.
+        tags = [tag for tag in submission.tags if normalize_tag_v1(tag) != TEST_EVENT_TAG]
+        submission = submission.model_copy(update={"tags": tags})
     try:
         key = validate_idempotency_key(idempotency_key)
     except ValueError:
