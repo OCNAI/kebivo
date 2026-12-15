@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from kebivo.tests.test_feedback_submission import post, setup
@@ -155,7 +156,12 @@ def test_merging_a_reopened_group_does_not_mark_the_target_reopened(tmp_path: Pa
     app.state.engine.dispose()
 
 
-def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Path) -> None:
+# An older "kebivo-test" tag row can carry another display name, e.g. one a client sent before
+# ingest dropped the tag. The test event reuses that row and must still count as a test.
+@pytest.mark.parametrize("legacy_name", [None, "Kebivo Test"])
+def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(
+    tmp_path: Path, legacy_name: str | None
+) -> None:
     from sqlalchemy import select
 
     from kebivo.models import (
@@ -164,7 +170,9 @@ def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Pa
         FeedbackEvent,
         RoutingRule,
         RoutingRuleDestination,
+        Tag,
     )
+    from kebivo.star_prompt import is_test_event
     from kebivo.worker.runner import Worker
 
     client, app, project, _token = setup(tmp_path)
@@ -190,6 +198,8 @@ def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Pa
         db.add_all([destination, rule])
         db.flush()
         db.add(RoutingRuleDestination(rule_id=rule.id, destination_id=destination.id))
+        if legacy_name is not None:
+            db.add(Tag(project_id=project["id"], name=legacy_name, slug="kebivo-test"))
         db.commit()
     worker = Worker(factory, app.state.settings)
 
@@ -214,7 +224,9 @@ def test_send_test_event_again_does_not_reopen_or_alert_as_reopened(tmp_path: Pa
         event = db.get(FeedbackEvent, again["event_id"])
         assert event is not None
         payload = worker._event_message(db, "delivery", event)
+        tests = db.scalars(select(FeedbackEvent.id).where(is_test_event())).all()
     assert payload["test"] is True and payload["reopened"] is False
+    assert sorted(tests) == sorted([first["event_id"], again["event_id"]])
     app.state.engine.dispose()
 
 

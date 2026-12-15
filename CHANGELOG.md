@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Kebivo now drops the tag `kebivo-test` from reports sent through REST or MCP, and stores the rest of the report as normal. Only **Send test event** marks a report as a test. Before, a client that sent the tag could keep a report from reopening a resolved group, leave it out of "reports since you resolved it", and mark its webhook deliveries `test: true`.
+- Kebivo now drops the tag `kebivo-test` from reports sent through REST or MCP, and stores the rest of the report as normal. Only **Send test event** marks a report as a test. Before, a client that sent the tag could keep a report from reopening a resolved group, leave it out of "reports since you resolved it", and mark its webhook deliveries `test: true`. Kebivo now also spots the tag by its normalized form, so **Send test event** still counts as a test in a project where an older `kebivo-test` tag has another display name, such as `Kebivo Test`.
 
 ## 0.6.1 — 2026-12-14
 

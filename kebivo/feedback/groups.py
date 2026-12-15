@@ -25,7 +25,7 @@ def _is_test(db: Session, event_id: str) -> bool:
     query = (
         select(FeedbackEventTag.event_id)
         .join(Tag, Tag.id == FeedbackEventTag.tag_id)
-        .where(FeedbackEventTag.event_id == event_id, Tag.name == TEST_EVENT_TAG)
+        .where(FeedbackEventTag.event_id == event_id, Tag.slug == TEST_EVENT_TAG)
     )
     return db.scalar(query.limit(1)) is not None
 

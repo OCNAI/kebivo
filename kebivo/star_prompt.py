@@ -17,7 +17,7 @@ def is_test_event() -> ColumnElement[bool]:
     return (
         select(FeedbackEventTag.event_id)
         .join(Tag, Tag.id == FeedbackEventTag.tag_id)
-        .where(FeedbackEventTag.event_id == FeedbackEvent.id, Tag.name == TEST_EVENT_TAG)
+        .where(FeedbackEventTag.event_id == FeedbackEvent.id, Tag.slug == TEST_EVENT_TAG)
         .exists()
     )
 
