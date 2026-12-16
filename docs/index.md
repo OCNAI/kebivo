@@ -33,6 +33,7 @@ Use these pages for setup, integration and operations. Tutorials and framework g
 ## Data and releases
 
 - [Retention](retention.md) and [Export](export.md): data retention rules and JSON Lines export.
+- [What's new](https://github.com/OCNAI/kebivo/blob/main/CHANGELOG.md): the changes in each release.
 - [Releasing](releasing.md) and [Licenses](licenses.md): the release process and third-party licenses.
 
 A REST `202 Accepted` means a report is stored for processing, not that a destination has received it. Webhook and email delivery is at least once.
