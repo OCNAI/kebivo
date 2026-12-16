@@ -1,6 +1,6 @@
 ---
 title: Report from your own app
-description: Send an unanswered chatbot question to Kebivo from your application fallback.
+description: Report unanswered, no-source and thumbs-down chatbot turns from your app to Kebivo over REST. Review the bot's answer in a grouped, self-hosted inbox.
 ---
 
 # Report from your own app
@@ -63,6 +63,8 @@ An LLM chatbot rarely returns no answer: it writes one even when retrieval found
 
 - **No sources.** Report when your retrieval or search tool returned nothing for the turn. See the REST examples for the [Vercel AI SDK](../examples/frameworks/vercel-ai-sdk/README.md) and [OpenAI Agents](../examples/frameworks/openai-agents/README.md).
 - **Thumbs-down.** Report when the user rates an answer as bad, as below.
+
+For a walkthrough of both triggers in one chatbot, see [Report no-source and thumbs-down answers](https://kebivo.com/articles/report-no-source-and-thumbs-down-answers/).
 
 Send the rated answer as `previous_answer` and tag the report `thumbs-down`, so you can filter the Inbox or [route](routing.md) these reports separately. Save this as `report_thumbs_down.py`:
 
