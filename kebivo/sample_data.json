@@ -10,9 +10,11 @@
       ],
       "groups": [
         {"question": "Do you ship to Canada?", "count": 7, "days_ago": 13, "last_days_ago": 0.45, "status": "open", "tags": ["shipping"], "notes": ["The shipping page needs a clear answer about Canada."], "delivery": "delivered"},
+        {"question": "Can I return sale items?", "previous_answer": "Yes, all items can be returned within 30 days.", "count": 3, "days_ago": 6, "last_days_ago": 0.5, "status": "open", "tags": ["thumbs-down"], "notes": [], "delivery": null},
         {"question": "Can I return something after 30 days?", "count": 5, "days_ago": 12, "last_days_ago": 0.6, "status": "in_progress", "tags": ["returns"], "notes": ["Check whether late returns can be exchanged before updating the returns page."], "delivery": null},
         {"question": "Do you have a student discount?", "count": 4, "days_ago": 9, "last_days_ago": 0.75, "status": "open", "tags": ["discounts"], "notes": [], "delivery": null},
         {"question": "Can I change my delivery address after ordering?", "count": 3, "days_ago": 7, "last_days_ago": 0.9, "status": "resolved", "tags": ["orders", "shipping"], "notes": ["Added address changes to the order FAQ."], "delivery": "delivered"},
+        {"question": "How do I update the address on an order I already placed?", "count": 1, "days_ago": 0.8, "status": "open", "tags": ["orders"], "notes": [], "delivery": null},
         {"question": "Do you ship to PO boxes?", "count": 1, "days_ago": 1, "status": "open", "tags": ["shipping"], "notes": [], "delivery": "delivered"}
       ]
     },

@@ -133,6 +133,7 @@ def _load(db: Session) -> dict[str, int]:
                     submitted_via="rest",
                     event_type="knowledge_gap",
                     question=group_spec["question"],
+                    previous_answer=group_spec.get("previous_answer"),
                     normalized_question_hash=normalized_question_hash(
                         project.id, "knowledge_gap", group_spec["question"]
                     ),
