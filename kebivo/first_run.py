@@ -92,7 +92,14 @@ def generate(environ: dict[str, str] | None = None) -> None:
     ]
     if not missing:
         return
-    if not database_is_fresh(database_path(values)) or path.exists():
+    if not database_is_fresh(database_path(values)):
+        raise SettingsError(f"{missing[0]} is required for an existing database or secrets file")
+    if path.exists():
+        # Another process may have installed the complete file since the first read.
+        lines = path.read_text(encoding="utf-8").splitlines()
+        installed = dict(line.split("=", 1) for line in lines if "=" in line)
+        if all(values.get(name) or installed.get(name) for name in missing):
+            return
         raise SettingsError(f"{missing[0]} is required for an existing database or secrets file")
     content = "".join(f"{name}={secrets.token_hex(32)}\n" for name in missing)
     try:
