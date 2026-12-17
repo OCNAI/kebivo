@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A resolved group's inbox row now says "1 similar question since" when an open question since the resolve may be the same one in other words, as its group page does. Before, the row said "no exact repeats since" while the group page listed the possible repeat. The suggestion still only points: nothing reopens. Resolved rows in the group list return the count as `similar_since_resolved`, from 0 to 3; strict clients that reject unknown fields need to allow it. The search behind the group page's list and the LLM judge's candidates now starts from the matching reports, so it is faster on large projects.
+- The group page labels a report's `previous_answer` as **Bot said**, as the inbox row does, instead of **Previous answer**. The API field is unchanged.
+- In the sample data, the thumbs-down group "Can I return sale items?" has an administrator note that says what to check before fixing the bot's answer.
 - **Start with sample data** now shows the 0.6.1 features. The Shop assistant sample has a thumbs-down report whose inbox row says "Bot said: Yes, all items can be returned within 30 days.", and an open question, "How do I update the address on an order I already placed?", that the resolved delivery-address group points to as a possible reworded repeat. The sample now has 16 groups and 47 reports.
 - Kebivo now drops the tag `kebivo-test` from reports sent through REST or MCP, and stores the rest of the report as normal. Only **Send test event** marks a report as a test. Before, a client that sent the tag could keep a report from reopening a resolved group, leave it out of "reports since you resolved it", and mark its webhook deliveries `test: true`. Kebivo now also spots the tag by its normalized form, so **Send test event** still counts as a test in a project where an older `kebivo-test` tag has another display name, such as `Kebivo Test`.
 

@@ -10,6 +10,10 @@ from sqlalchemy import DateTime, bindparam, text
 from sqlalchemy.orm import Session
 
 from kebivo.dedup.embeddings import cosine, decode
+from kebivo.models import FeedbackGroup
+
+# "Find similar groups" keeps rows scoring at least this share of the best row.
+SIMILAR_RELATIVE_FLOOR = 0.25
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,8 @@ def candidates(
         return []
     query = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
     narrowed = status is not None or first_seen_after is not None or resolved_before is not None
+    # CROSS JOIN keeps SQLite's join order: start from the at most 200 hits, not from every
+    # group in the project. The inbox runs this once per resolved row on the page.
     rows = db.execute(
         text("""
         WITH scope AS (
@@ -125,10 +131,10 @@ def candidates(
         )
         SELECT g.id, representative.id, representative.question, MIN(hits.score) AS score
         FROM hits
-        JOIN feedback_events hit ON hit.id=hits.event_id
-        JOIN feedback_group_members m ON m.event_id=hit.id
-        JOIN feedback_groups g ON g.id=m.group_id
-        JOIN feedback_events representative ON representative.id=g.representative_event_id
+        CROSS JOIN feedback_events hit ON hit.id=hits.event_id
+        CROSS JOIN feedback_group_members m ON m.event_id=hit.id
+        CROSS JOIN feedback_groups g ON g.id=m.group_id
+        CROSS JOIN feedback_events representative ON representative.id=g.representative_event_id
         WHERE hit.project_id=:project AND hit.event_type=:type
           AND g.project_id=:project AND g.event_type=:type
           AND (:exclude IS NULL OR g.id<>:exclude)
@@ -157,6 +163,22 @@ def candidates(
         # bm25 scores are negative; closer to zero is a weaker match.
         found = [item for item in found if item.score <= found[0].score * relative_floor]
     return found
+
+
+def returned_since_resolved(db: Session, group: FeedbackGroup, question: str) -> list[Candidate]:
+    """Open groups first seen after ``group`` was resolved that may ask ``question`` again in
+    other words. The group page lists them; the inbox counts them. Suggest-only."""
+    return candidates(
+        db,
+        group.project_id,
+        group.event_type,
+        question,
+        group.id,
+        3,
+        status="open",
+        first_seen_after=group.resolved_at or group.status_changed_at,
+        relative_floor=SIMILAR_RELATIVE_FLOOR,
+    )
 
 
 SYSTEM_PROMPT = (

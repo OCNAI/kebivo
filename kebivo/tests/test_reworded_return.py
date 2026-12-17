@@ -101,6 +101,33 @@ def test_reworded_returns_rank_first_both_ways(tmp_path: Path) -> None:
     app.state.engine.dispose()
 
 
+def test_inbox_counts_reworded_returns_in_the_list(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    groups = _inbox(client, project["id"], token)
+    rows = {
+        item["id"]: item
+        for item in client.get("/api/v1/admin/groups", params={"limit": 100}).json()["items"]
+    }
+    # The list count is the length of the group page's list, for every resolved group.
+    for resolved, _ in PROBES:
+        listed = _similar(client, groups[resolved], since_resolved="true")
+        assert rows[groups[resolved]]["similar_since_resolved"] == len(listed)
+    assert rows[groups[PROBES[0][0]]]["similar_since_resolved"] >= 1
+    assert all(
+        "similar_since_resolved" not in row for row in rows.values() if row["status"] != "resolved"
+    )
+    # No open group first seen after the resolve: nothing to search, the count is 0.
+    latest = _gap(client, token, "How do I rotate a webhook secret?")
+    _resolve(client, latest)
+    row = next(
+        item
+        for item in client.get("/api/v1/admin/groups", params={"limit": 100}).json()["items"]
+        if item["id"] == latest
+    )
+    assert row["similar_since_resolved"] == 0
+    app.state.engine.dispose()
+
+
 def test_since_resolved_is_empty_for_other_statuses(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     groups = _inbox(client, project["id"], token)

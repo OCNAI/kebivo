@@ -76,6 +76,8 @@ TRACKED = {
 
 
 def test_sample_api_totals_status_conflicts_and_complete_removal(tmp_path: Path) -> None:
+    # The inbox list searches the bm25 table, which a migration (not the metadata) creates.
+    command.upgrade(_alembic_config(tmp_path / "sample.db"), "head")
     client, app = make_client(tmp_path / "sample.db")
     headers = write_headers(client)
     assert client.get(PATH).json() == {
@@ -382,6 +384,16 @@ def test_sample_inbox_shows_bot_answer_and_reworded_return(tmp_path: Path) -> No
         params={"since_resolved": "true"},
     ).json()["items"]
     assert [item["group_id"] for item in back] == [resolved["id"]]
+    # The inbox row carries the same count, so it doesn't say "no exact repeats" above it.
+    assert resolved["similar_since_resolved"] == 1
+    assert groups["Where is the OpenAPI schema published?"]["similar_since_resolved"] == 0
+    assert "similar_since_resolved" not in groups["Can I return sale items?"]
+    # The thumbs-down group says what to check before fixing the answer.
+    notes = client.get(f"/api/v1/admin/groups/{rated['id']}").json()["notes"]
+    assert [note["body"] for note in notes] == [
+        "Customers gave this answer a thumbs-down. Check whether sale items are final sale, "
+        "then fix the bot's answer."
+    ]
 
 
 def test_sample_rows_work_with_retention_and_group_check(tmp_path: Path) -> None:
