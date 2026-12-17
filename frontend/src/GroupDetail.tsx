@@ -346,7 +346,7 @@ export function GroupDetail({
       <label><input type="checkbox" aria-label={`Select report ${ev.id} for split`} checked={selectedEvents.includes(ev.id)} onChange={e => { const checked = e.target.checked; if (checked) setMoreActions(true); setSelectedEvents(current => checked ? [...current, ev.id] : current.filter(id => id !== ev.id)); }} /> Select for split</label>
       <dl className="occurrence-summary">
         {Boolean(ev.agent_reported.question) && <div className="full-width"><dt>Question</dt><dd>{String(ev.agent_reported.question)}</dd></div>}
-        {Boolean(ev.agent_reported.previous_answer) && <div className="full-width"><dt>Previous answer</dt><dd><ClampedText text={String(ev.agent_reported.previous_answer)} label="Show full answer" /></dd></div>}
+        {Boolean(ev.agent_reported.previous_answer) && <div className="full-width"><dt>Bot said</dt><dd><ClampedText text={String(ev.agent_reported.previous_answer)} label="Show full answer" /></dd></div>}
         {Boolean(ev.agent_reported.context) && <div className="full-width"><dt>Context</dt><dd><ClampedText text={String(ev.agent_reported.context)} label="Show full context" /></dd></div>}
         <div><dt>Reported via</dt><dd>{String(ev.system.submitted_via ?? "unknown")}</dd></div>
         {Boolean(ev.system.token_name) && <div><dt>Token</dt><dd>{String(ev.system.token_name)}</dd></div>}
@@ -375,7 +375,7 @@ export function GroupDetail({
               {group.representative.question || "Untitled feedback group"}
             </h1>
             <button className="text-button" aria-expanded={questionExpanded} onClick={() => setQuestionExpanded(value => !value)}>{questionExpanded ? "Show less" : "Show full question"}</button>
-            <div className="group-chips"><span className="scope-chip">{group.project.name} {group.project.is_sample && <SampleBadge />}</span><span className="scope-chip">{group.event_type.replaceAll("_", " ")}</span><span className={`status status-${group.status}`}>{statusLabels[group.status] ?? group.status}</span></div><FollowUp group={group} />
+            <div className="group-chips"><span className="scope-chip">{group.project.name} {group.project.is_sample && <SampleBadge />}</span><span className="scope-chip">{group.event_type.replaceAll("_", " ")}</span><span className={`status status-${group.status}`}>{statusLabels[group.status] ?? group.status}</span></div><FollowUp group={group.status === "resolved" ? { ...group, similar_since_resolved: returned.length } : group} />
             {returned.length > 0 && (group.status === "resolved" ? <div className="returned-suggestion">
               <p>{returned.length} new {returned.length === 1 ? "question" : "questions"} since you resolved this might be the same:</p>
               <ul>{returned.map(item => <li key={item.group_id}><q className="safe-text" dir="auto">{item.question_excerpt}</q> <button type="button" className="text-button" aria-label={`Review: ${item.question_excerpt}`} onClick={e => openDialog("merge", e.currentTarget, undefined, [item.group_id])}>Review</button></li>)}</ul>

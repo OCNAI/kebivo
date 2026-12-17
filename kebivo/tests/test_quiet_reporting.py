@@ -9,6 +9,7 @@ from sqlalchemy import event
 from kebivo.tests.test_feedback_submission import post, setup
 from kebivo.tests.test_group_follow_up import QUESTION, _group, _resolve
 from kebivo.tests.test_projects import write_headers
+from kebivo.tests.test_reworded_return import setup as migrated_setup
 
 OTHER = {"event_type": "knowledge_gap", "question": "Is there a student discount?"}
 
@@ -110,7 +111,7 @@ def test_split_target_opener_removes_reopening_report(tmp_path: Path) -> None:
 
 
 def test_resolved_group_reports_project_traffic_since_the_resolve(tmp_path: Path) -> None:
-    client, app, project, token = setup(tmp_path)
+    client, app, project, token = migrated_setup(tmp_path)
     group_id = _group(client, project["id"], token)
     _resolve(client, group_id)
     path = f"/api/v1/admin/groups/{group_id}"
@@ -143,7 +144,7 @@ def test_resolved_group_reports_project_traffic_since_the_resolve(tmp_path: Path
 
 
 def test_inbox_counts_reports_since_resolved_per_project_not_per_row(tmp_path: Path) -> None:
-    client, app, project, token = setup(tmp_path)
+    client, app, project, token = migrated_setup(tmp_path)
     assert client.post("/api/v1/admin/sample-data", headers=write_headers(client)).is_success
     _group(client, project["id"], token)  # exact matching, so each question is its own group
 

@@ -53,6 +53,10 @@ test('setup with sample data leads to a connected project; only a real report sh
   await expect(notice.getByRole('link', { name: 'Do you ship to Canada?' })).toHaveAttribute('href', /^\/inbox\/groups\/[^/]+$/);
   await expect(page.locator('.sample-banner')).toHaveText('Sample data.Connect your own appRemove');
   expect((await page.locator('.sample-banner').boundingBox())!.height).toBeLessThanOrEqual(48);
+  // A resolved group with a possible reworded repeat says so, as its group page does; one without keeps "no exact repeats".
+  const sampleRow = (question: string) => page.locator('.group-table tbody tr').filter({ hasText: question }).locator('.follow-up');
+  await expect(sampleRow('Can I change my delivery address after ordering?')).toContainText(/^Resolved .+ · 1 similar question since/);
+  await expect(sampleRow('Where is the OpenAPI schema published?')).toContainText(/^Resolved .+, no exact repeats since/);
   await page.screenshot({ path: path.join(ARTIFACTS, 'inbox-notice-1280.png') });
   await noSeriousAxeViolations(page, 'inbox with the setup notice');
   await notice.getByRole('link', { name: 'Connect your own app' }).click();
@@ -209,6 +213,9 @@ test('setup with sample data leads to a connected project; only a real report sh
   await expect(small.getByRole('heading', { name: 'Group inbox', level: 1 })).toBeVisible();
   await small.evaluate(() => window.dispatchEvent(new CustomEvent('first-run-notice', { detail: 'setup:sample-loaded' })));
   await expect(small.locator('.sample-announcement')).toContainText('seven reports collapse into one');
+  const sampleCard = (question: string) => small.locator('.group-card').filter({ hasText: question }).locator('.follow-up');
+  await expect(sampleCard('Can I change my delivery address after ordering?')).toContainText(/^Resolved .+ · 1 similar question since/);
+  await expect(sampleCard('Where is the OpenAPI schema published?')).toContainText(/^Resolved .+, no exact repeats since/);
   await noHorizontalScroll(small);
   await small.screenshot({ path: path.join(ARTIFACTS, 'inbox-notice-390.png') });
   await small.goto('/?create=1');

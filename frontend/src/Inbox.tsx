@@ -2,7 +2,7 @@ import React from 'react';
 import { apiRequest } from './api';
 import { FirstRunEmpty, SampleBadge } from './FirstRun';
 
-type FollowUpInfo = { status: string; project?: { id: string }; representative?: { question_excerpt?: string; question?: string }; resolved_at?: string | null; last_seen_at?: string | null; reopened?: { reopened_at: string; resolved_at: string | null; new_occurrences: number; report?: { event_id: string; question_excerpt: string; previous_answer_excerpt?: string | null; received_at: string } | null } | null; resolution_note?: { id: string; body: string } | null; reports_since_resolved?: number | null; merged_since_resolved?: number };
+type FollowUpInfo = { status: string; project?: { id: string }; representative?: { question_excerpt?: string; question?: string }; resolved_at?: string | null; last_seen_at?: string | null; reopened?: { reopened_at: string; resolved_at: string | null; new_occurrences: number; report?: { event_id: string; question_excerpt: string; previous_answer_excerpt?: string | null; received_at: string } | null } | null; resolution_note?: { id: string; body: string } | null; reports_since_resolved?: number | null; merged_since_resolved?: number; similar_since_resolved?: number };
 type Group = FollowUpInfo & { id: string; project: { id: string; name: string; slug: string; is_sample?: boolean }; event_type: string; representative: { event_id: string; question_excerpt: string }; latest_answer_excerpt?: string | null; tags: { slug: string; name: string }[]; status: string; occurrence_count: number; first_seen_at: string; last_seen_at: string; delivery_summary: { delivered: number; in_progress: number; failed: number } };
 type Page = { items: Group[]; next_cursor: string | null };
 type GroupSummary = { total_groups: number; groups_by_status: Record<string, number>; reopened?: number };
@@ -41,15 +41,18 @@ export function FollowUp({ group }: { group: FollowUpInfo }) {
   }
   // "No new reports" only means something if the project is still reporting at all.
   const others = group.reports_since_resolved;
-  if (others === 0 && resolvedWithinQuietGrace(resolvedAt)) {
+  // Open questions since the resolve that may be this one reworded, as listed on the group page.
+  const similar = group.similar_since_resolved ?? 0;
+  if (others === 0 && similar === 0 && resolvedWithinQuietGrace(resolvedAt)) {
     return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, no new reports since</span>{note}</span>;
   }
-  const traffic = others == null ? null : others > 0
+  const traffic = others == null || (others === 0 && similar > 0) ? null : others > 0
     ? <span className="follow-up-traffic">This project sent {others} other {others === 1 ? 'report' : 'reports'} in that time.</span>
     : <span className="follow-up-traffic follow-up-warning">No reports at all from this project since. {group.project ? <a className="app-link" href={`/?project=${encodeURIComponent(group.project.id)}`}>Check the integration.</a> : 'Check the integration.'}</span>;
   // An exact repeat reopens the group, but a reworded one opens a new group: with other traffic,
   // "no new reports" could be false.
-  return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, {others === 0 ? 'no new reports since' : 'no exact repeats since'}</span>{traffic}{note}</span>;
+  const since = similar > 0 ? <> · {similar} similar {similar === 1 ? 'question' : 'questions'} since</> : <>, {others === 0 ? 'no new reports since' : 'no exact repeats since'}</>;
+  return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>{since}</span>{traffic}{note}</span>;
 }
 
 export function Inbox({ navigate }: { path?: string; navigate: (url: string) => void }) {
