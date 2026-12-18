@@ -15,6 +15,7 @@ For developers who built their own support or docs chatbot. Your app reports eac
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/OCNAI/kebivo?sort=semver)](https://github.com/OCNAI/kebivo/releases)
 [![Container image](https://img.shields.io/badge/image-ghcr.io%2Focnai%2Fkebivo-2496ED?logo=docker&logoColor=white)](https://github.com/OCNAI/kebivo/pkgs/container/kebivo)
+[![Kebivo MCP server on Glama](https://glama.ai/mcp/servers/OCNAI/kebivo/badges/score.svg)](https://glama.ai/mcp/servers/OCNAI/kebivo)
 
 > **Status: 0.6.1.** Run the published image `ghcr.io/ocnai/kebivo:0.6.1` (`linux/amd64`, `linux/arm64`) or build it from this repository. Licensed under [Apache-2.0](LICENSE).
 
