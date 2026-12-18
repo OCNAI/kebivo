@@ -167,21 +167,44 @@ describe('sample banner removal', () => {
     globalThis.fetch = vi.fn(async input => {
       const path = String(input);
       if (path.endsWith('/admin/sample-data')) return new Response(JSON.stringify({ present: true, has_real_events: false, has_real_projects: false }));
-      if (path.includes('/admin/groups?')) return new Response(JSON.stringify({ items: [{ id: 'g-canada', representative: { question_excerpt: 'Do you ship to Canada?' } }] }));
+      if (path.includes('/admin/groups?')) {
+        const q = new URL(path, 'http://x').searchParams.get('q');
+        const ids: Record<string, string> = { 'Do you ship to Canada?': 'g-canada', 'Can I return sale items?': 'g-wrong', 'How do I update the address on an order I already placed?': 'g-reworded' };
+        return new Response(JSON.stringify({ items: q && ids[q] ? [{ id: ids[q], representative: { question_excerpt: q } }] : [] }));
+      }
       return new Response('{}');
     }) as typeof fetch;
     const navigate = vi.fn();
     await act(async () => { root.render(<FirstRunProvider navigate={navigate}><FirstRunNotice /></FirstRunProvider>); await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => { window.dispatchEvent(new CustomEvent('first-run-notice', { detail: SETUP_SAMPLE_NOTICE })); await new Promise(resolve => setTimeout(resolve, 0)); });
     const notice = host.querySelector('.sample-announcement')!;
-    expect(notice.textContent).toBe("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready.");
+    expect(notice.textContent).toBe("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready. Also see a wrong answer and a reworded repeat.");
     const links = [...notice.querySelectorAll('a')];
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['/inbox/groups/g-canada', '/?create=1']);
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['/inbox/groups/g-canada', '/?create=1', '/inbox/groups/g-wrong', '/inbox/groups/g-reworded']);
     await act(async () => { links[1].click(); });
     expect(navigate).toHaveBeenCalledWith('/?create=1');
     expect(host.querySelector('.sample-announcement')).toBeNull();
     await act(async () => { window.dispatchEvent(new CustomEvent('first-run-notice', { detail: SETUP_PLAIN_NOTICE })); });
     expect(host.querySelector('.sample-announcement')!.textContent).toBe('Account created. Connect your own app to send your first report.');
     expect(host.querySelector('.sample-announcement a')!.getAttribute('href')).toBe('/?create=1');
+  });
+
+  it('drops a sample next-step link when its group is missing, without an error', async () => {
+    globalThis.fetch = vi.fn(async input => {
+      const path = String(input);
+      if (path.endsWith('/admin/sample-data')) return new Response(JSON.stringify({ present: true, has_real_events: false, has_real_projects: false }));
+      if (path.includes('/admin/groups?')) {
+        const q = new URL(path, 'http://x').searchParams.get('q');
+        if (q === 'Can I return sale items?') return new Response('{"detail":"boom"}', { status: 500 });
+        return new Response(JSON.stringify({ items: q === 'Do you ship to Canada?' ? [] : [{ id: 'g-reworded', representative: { question_excerpt: q } }] }));
+      }
+      return new Response('{}');
+    }) as typeof fetch;
+    await act(async () => { root.render(<FirstRunProvider navigate={() => {}}><FirstRunNotice /></FirstRunProvider>); await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => { window.dispatchEvent(new CustomEvent('first-run-notice', { detail: SETUP_SAMPLE_NOTICE })); await new Promise(resolve => setTimeout(resolve, 0)); });
+    const notice = host.querySelector('.sample-announcement')!;
+    expect(notice.textContent).toBe("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready. Also see a reworded repeat.");
+    expect([...notice.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['/inbox?q=Do%20you%20ship%20to%20Canada%3F', '/?create=1', '/inbox/groups/g-reworded']);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });

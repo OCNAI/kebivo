@@ -51,8 +51,12 @@ test('setup with sample data leads to a connected project; only a real report sh
 
   // The notice says what to do next and links both steps.
   const notice = page.locator('.sample-announcement');
-  await expect(notice).toHaveText("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready.");
+  await expect(notice).toHaveText("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready. Also see a wrong answer and a reworded repeat.");
   await expect(notice.getByRole('link', { name: 'Do you ship to Canada?' })).toHaveAttribute('href', /^\/inbox\/groups\/[^/]+$/);
+  // The extra links open the thumbs-down group and the reworded repeat, the same groups as their inbox rows.
+  const rowHref = (question: string) => page.locator('.group-table tbody tr').filter({ hasText: question }).locator('a').first().getAttribute('href');
+  await expect(notice.getByRole('link', { name: 'a wrong answer' })).toHaveAttribute('href', (await rowHref('Can I return sale items?'))!);
+  await expect(notice.getByRole('link', { name: 'a reworded repeat' })).toHaveAttribute('href', (await rowHref('How do I update the address on an order I already placed?'))!);
   await expect(page.locator('.sample-banner')).toHaveText('Sample data.Connect your own appRemove');
   expect((await page.locator('.sample-banner').boundingBox())!.height).toBeLessThanOrEqual(48);
   // A resolved group with a possible reworded repeat says so, as its group page does; one without keeps "no exact repeats".
