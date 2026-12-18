@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A REST report or MCP tool call that leaves out a required field now says which one: the field error's message is `question is required` instead of `Invalid value`. The field, the code `missing` and the response shape are unchanged, and the message never includes what was sent.
+- If `/data` fills up while startup creates or migrates the database, the container now exits with one line, "Not enough free space in /data to update the database. Free space or enlarge the volume, then start again. Nothing was changed.", instead of a traceback. The migration runs in one transaction, so SQLite rolls all of it back. See [Startup stopped](docs/self-hosting.md#startup-stopped).
+- `reset-password --password-stdin` now shows in `reset-password --help` and works with one piped line, as the hint for runs without a terminal says. Before, it read two lines and failed with "Passwords do not match" on one. A second non-empty line still has to match. [Self-hosting](docs/self-hosting.md#administrator-access) has a scripted example.
 - A resolved group's inbox row now says "1 similar question since" when an open question since the resolve may be the same one in other words, as its group page does. Before, the row said "no exact repeats since" while the group page listed the possible repeat. The suggestion still only points: nothing reopens. Resolved rows in the group list return the count as `similar_since_resolved`, from 0 to 3; strict clients that reject unknown fields need to allow it. The search behind the group page's list and the LLM judge's candidates now starts from the matching reports, so it is faster on large projects.
 - The group page labels a report's `previous_answer` as **Bot said**, as the inbox row does, instead of **Previous answer**. The API field is unchanged.
 - In the sample data, the thumbs-down group "Can I return sale items?" has an administrator note that says what to check before fixing the bot's answer.

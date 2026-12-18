@@ -10,10 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from kebivo.app import create_app
-from kebivo.auth import create_admin
+from kebivo.auth import create_admin, verify_password
 from kebivo.cli import main
 from kebivo.db import make_engine
-from kebivo.models import ApiToken, AuditEvent, Base, Project
+from kebivo.models import AdminUser, ApiToken, AuditEvent, Base, Project
 from kebivo.settings import Settings
 from kebivo.tokens import authenticate_bearer
 
@@ -74,6 +74,52 @@ def test_bootstrap_stdin_keeps_password_minimum(
     with pytest.raises(SystemExit, match="at least 12 characters"):
         main()
     assert "GetPassWarning" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("stdin", "accepted"),
+    [
+        ("new-long-password-1\n", True),
+        ("new-long-password-1", True),
+        ("new-long-password-1\nnew-long-password-1\n", True),
+        ("new-long-password-1\n\n", True),
+        ("new-long-password-1\nnew-long-password-2\n", False),
+    ],
+)
+def test_reset_password_stdin_takes_one_line_or_a_matching_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stdin: str, accepted: bool
+) -> None:
+    database_url = f"sqlite:///{tmp_path / 'reset.db'}"
+    engine = make_engine(database_url)
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        create_admin(db, "admin@example.org", "old-long-password-0")
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["kebivo-admin", "reset-password", "--email", "admin@example.org", "--password-stdin"],
+    )
+    monkeypatch.setattr("sys.stdin", StringIO(stdin))
+    if accepted:
+        main()
+    else:
+        with pytest.raises(SystemExit, match="^Passwords do not match$"):
+            main()
+    with Session(engine) as db:
+        admin = db.scalar(select(AdminUser))
+        assert admin is not None
+        assert verify_password(admin.password_hash, "new-long-password-1") is accepted
+        assert verify_password(admin.password_hash, "old-long-password-0") is not accepted
+    engine.dispose()
+
+
+def test_reset_password_help_shows_password_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.argv", ["kebivo-admin", "reset-password", "--help"])
+    with pytest.raises(SystemExit):
+        main()
+    assert "--password-stdin  read one password line" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", ["bootstrap", "reset-password"])

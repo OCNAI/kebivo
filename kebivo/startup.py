@@ -17,6 +17,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
+from sqlalchemy.exc import OperationalError
 
 from kebivo.settings import Settings, SettingsError
 
@@ -155,8 +156,27 @@ def prepare_database(database: Path, config: Config) -> Path | None:
     if revision is not None and revision != head:
         backup = backup_before_upgrade(database, revision, known)
         print(f"Kebivo: backed up the database before upgrading to {backup}", flush=True)
-    command.upgrade(config, "head")
+    try:
+        command.upgrade(config, "head")
+    except OperationalError as exc:
+        if not _disk_full(exc):
+            raise
+        # Migrations run in one transaction, so SQLite rolled all of it back.
+        raise StartupError(
+            f"Not enough free space in {database.parent} to update the database. "
+            "Free space or enlarge the volume, then start again. Nothing was changed."
+        ) from None
     return backup
+
+
+def _disk_full(exc: OperationalError) -> bool:
+    original = exc.orig
+    if not isinstance(original, sqlite3.OperationalError):
+        return False
+    code = getattr(original, "sqlite_errorcode", None)
+    if code:
+        return bool(code & 0xFF == sqlite3.SQLITE_FULL)
+    return str(original).lower() == "database or disk is full"
 
 
 def main(argv: list[str]) -> None:

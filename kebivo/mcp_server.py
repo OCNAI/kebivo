@@ -18,7 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from kebivo.admin_groups import STATUSES
 from kebivo.auth import _peer_ip
-from kebivo.errors import error_response
+from kebivo.errors import error_response, field_message
 from kebivo.feedback.ingest import (
     InvalidIdempotencyKey,
     InvalidSubmission,
@@ -237,7 +237,11 @@ def _validation_error(fields: list[tuple[str | None, str]]) -> types.CallToolRes
             "error": {
                 "code": "validation_error",
                 "fields": [
-                    {"field": field, "code": code, "message": _MESSAGES.get(code, "Invalid value")}
+                    {
+                        "field": field,
+                        "code": code,
+                        "message": _MESSAGES.get(code) or field_message(field, code),
+                    }
                     for field, code in fields
                 ],
             }

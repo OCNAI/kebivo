@@ -28,7 +28,8 @@ def _password_pair(from_stdin: bool, *, confirm_stdin: bool) -> str:
         password = sys.stdin.readline().rstrip("\r\n")
         if not password:
             raise SystemExit("Password input must contain a non-empty line")
-        confirmation = sys.stdin.readline().rstrip("\r\n") if confirm_stdin else password
+        # One line is enough; a second non-empty line is a confirmation and must match.
+        confirmation = (sys.stdin.readline().rstrip("\r\n") if confirm_stdin else "") or password
     else:
         if not sys.stdin.isatty():
             raise SystemExit("Run with docker exec -it (needs a terminal), or use --password-stdin")
@@ -39,15 +40,18 @@ def _password_pair(from_stdin: bool, *, confirm_stdin: bool) -> str:
     return password
 
 
+PASSWORD_STDIN_HELP = "read one password line"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="kebivo-admin")
     commands = parser.add_subparsers(dest="command", required=True)
     bootstrap = commands.add_parser("bootstrap", help="create the first local administrator")
     bootstrap.add_argument("--email", required=True)
-    bootstrap.add_argument("--password-stdin", action="store_true", help="read one password line")
+    bootstrap.add_argument("--password-stdin", action="store_true", help=PASSWORD_STDIN_HELP)
     reset = commands.add_parser("reset-password", help="reset an administrator password")
     reset.add_argument("--email", required=True)
-    reset.add_argument("--password-stdin", action="store_true", help=argparse.SUPPRESS)
+    reset.add_argument("--password-stdin", action="store_true", help=PASSWORD_STDIN_HELP)
     project = commands.add_parser("project", help="manage projects")
     project_commands = project.add_subparsers(dest="project_command", required=True)
     project_create = project_commands.add_parser("create", help="create a project and gap token")

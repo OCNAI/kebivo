@@ -172,6 +172,8 @@ application handles them; MCP transport security and JSON-RPC errors may use
 their protocol-native shapes. A validation tool result, for example, has
 `structuredContent` shaped as
 `{"error":{"code":"validation_error","fields":[{"field":"question","code":"...","message":"Invalid value"}]}}`.
+A missing required argument has `"code":"missing"` and the message
+`question is required`; an argument the tool doesn't take says `Unknown field`.
 The server logs request metadata and error types, never token values, tool
 arguments, question or correction content, or response bodies. Treat the local
 database and any upstream proxy logs according to your own privacy policy.
