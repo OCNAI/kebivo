@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from alembic import command
@@ -209,7 +210,7 @@ def test_full_disk_during_migration_stops_startup_with_one_line(
         main(["true"])
     assert str(caught.value) == (
         f"Not enough free space in {tmp_path} to update the database. "
-        "Free space or enlarge the volume, then start again. Nothing was changed."
+        "Free space or enlarge the volume, then start again. The database was not changed."
     )
     output = capsys.readouterr()
     assert "Traceback" not in output.err + output.out
@@ -248,7 +249,7 @@ def test_full_disk_during_migration_changes_nothing(
 
     event.listen(Engine, "connect", cap)
     try:
-        with pytest.raises(StartupError, match="Nothing was changed"):
+        with pytest.raises(StartupError, match="The database was not changed"):
             prepare_database(database, config)
     finally:
         event.remove(Engine, "connect", cap)
@@ -304,6 +305,57 @@ def test_failed_backup_stops_before_migrating(
 
     assert current_revision(database) == BEFORE_HEAD
     assert sorted(path.name for path in database.parent.iterdir()) == ["app.sqlite3"]
+
+
+def test_full_disk_during_backup_stops_startup_and_removes_partial_copy(
+    migrations: tuple[Path, Config],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database, config = migrations
+    command.upgrade(config, BEFORE_HEAD)
+    before = _schema(database)
+
+    def full_backup(
+        *_args: object, stdout: BinaryIO, **_kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        stdout.write(b"partial backup")
+        return subprocess.CompletedProcess(
+            [], 28, b"", b"SQLite backup failed: database or disk is full\n"
+        )
+
+    monkeypatch.setattr("kebivo.startup.subprocess.run", full_backup)
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as caught:
+        main(["true"])
+
+    assert str(caught.value) == (
+        f"Not enough free space in {database.parent} to back up the database before updating it. "
+        "Free space or enlarge the volume, then start again. The database was not changed."
+    )
+    assert "\n" not in str(caught.value)
+    output = capsys.readouterr()
+    assert "Traceback" not in output.out + output.err
+    assert current_revision(database) == BEFORE_HEAD
+    assert _schema(database) == before
+    assert not list(database.parent.glob(".*.tmp*"))
+    assert not list(database.parent.glob("pre-upgrade-*.sqlite3"))
+
+
+def test_full_disk_in_backup_output_cleanup_keeps_database(
+    migrations: tuple[Path, Config], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database, config = migrations
+    command.upgrade(config, BEFORE_HEAD)
+
+    def no_space(_descriptor: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("kebivo.startup.os.fsync", no_space)
+    with pytest.raises(StartupError, match="Not enough free space"):
+        prepare_database(database, config)
+    assert current_revision(database) == BEFORE_HEAD
+    assert not list(database.parent.glob(".*.tmp*"))
 
 
 def test_database_path_override_is_the_file_backed_up_and_migrated(
