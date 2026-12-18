@@ -162,6 +162,19 @@ def test_twenty_tags_accepted(tmp_path: Path) -> None:
     assert counts(app)[:2] == (1, 20)
 
 
+def test_missing_required_field_says_it_is_required(tmp_path: Path) -> None:
+    client, app, _, token = setup(tmp_path)
+    before = counts(app)
+    response = post(client, token, {"event_type": "knowledge_gap", "tags": ["secret-tag"]})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert response.json()["error"]["details"]["fields"] == [
+        {"field": "question", "code": "missing", "message": "question is required"}
+    ]
+    assert "secret-tag" not in response.text
+    assert counts(app) == before
+
+
 def test_twenty_one_tags_rejected_without_writes(tmp_path: Path) -> None:
     client, app, _, token = setup(tmp_path)
     before = counts(app)

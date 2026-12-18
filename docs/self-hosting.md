@@ -155,7 +155,13 @@ docker compose exec app python -m kebivo.cli reset-password --email admin@exampl
 docker exec -it kebivo python -m kebivo.cli reset-password --email admin@example.org
 ```
 
-Without `-it` the command stops with "Run with docker exec -it (needs a terminal), or use --password-stdin".
+Without `-it` the command stops with "Run with docker exec -it (needs a terminal), or use --password-stdin". To reset from a script, pipe the new password on one line to `--password-stdin` (use `-i`, not `-it`). If you send a second non-empty line, it must match the first:
+
+```sh
+printf '%s\n' "$NEW_ADMIN_PASSWORD" | docker compose exec -T app python -m kebivo.cli reset-password --email admin@example.org --password-stdin
+# Started with docker run:
+printf '%s\n' "$NEW_ADMIN_PASSWORD" | docker exec -i kebivo python -m kebivo.cli reset-password --email admin@example.org --password-stdin
+```
 
 ## Reverse proxy and TLS
 
@@ -360,6 +366,7 @@ The container exits and the log ends with a line that names the problem. For exa
 - `Another Kebivo is already using /data; stop it first`: another container still runs on the same volume. Stop it (`docker ps` shows it), then start again.
 - `This database was written by a newer Kebivo (revision …)`: you started an older image on a database a newer release migrated. Start that release again (best, since it keeps everything), or restore the `/data/pre-upgrade-*.sqlite3` copy the message names, which loses anything written since that upgrade. Without a copy it says to restore a backup. Startup changed nothing.
 - `Permission denied: '/data/.kebivo.lock'`: Kebivo cannot open the instance lock on the data volume, usually because files in it belong to another user such as root. Give uid 10001 ownership of the volume and its files, for example `sudo chown -R 10001:10001 <host directory>`, and start again.
+- `Not enough free space in /data to update the database. Free space or enlarge the volume, then start again. Nothing was changed.`: the volume filled up while startup created or migrated the database. SQLite rolled the whole migration back. Free space on the volume, or give it more, and start again.
 - `Pre-upgrade backup failed, not migrating: …`: the container could not save the automatic copy before an upgrade, usually because the volume is full. Free space on the volume and start again; nothing was migrated.
 
 ### Data directory not writable

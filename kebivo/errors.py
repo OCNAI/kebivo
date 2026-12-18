@@ -21,6 +21,13 @@ STORAGE_FULL_RETRY_MESSAGE = (
 STORAGE_FULL_MESSAGE = "Kebivo's disk is full; free space on the /data volume, then retry"
 
 
+def field_message(field: str | None, code: str) -> str:
+    """The message for one invalid field. Names the field, never the submitted value."""
+    if code == "missing":
+        return f"{field} is required" if field else "A value is required"
+    return "Invalid value"
+
+
 def error_response(
     status_code: int,
     code: str,
@@ -98,13 +105,9 @@ def install_error_handlers(app: FastAPI) -> None:
                 for part in item.get("loc", ())
                 if part not in {"body", "query", "path", "header"}
             ]
-            fields.append(
-                {
-                    "field": ".".join(location),
-                    "code": str(item.get("type", "invalid")),
-                    "message": "Invalid value",
-                }
-            )
+            field = ".".join(location)
+            code = str(item.get("type", "invalid"))
+            fields.append({"field": field, "code": code, "message": field_message(field, code)})
         return error_response(
             422,
             "validation_error",

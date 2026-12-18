@@ -1,3 +1,4 @@
+import logging
 import os
 import shutil
 import sqlite3
@@ -9,6 +10,9 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from kebivo.settings import Settings, SettingsError
 from kebivo.startup import (
@@ -181,6 +185,80 @@ def test_newer_database_stops_startup_without_traceback(
     )
     assert "Traceback" not in capsys.readouterr().err
     assert not list(database.parent.glob(".*-interrupted.tmp"))
+
+
+def test_full_disk_during_migration_stops_startup_with_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database = tmp_path / "app.sqlite3"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    full = sqlite3.OperationalError("database or disk is full")
+    full.sqlite_errorcode = sqlite3.SQLITE_FULL
+
+    def upgrade(*_args: object) -> None:
+        raise OperationalError("CREATE TABLE projects", {}, full)
+
+    monkeypatch.setattr("kebivo.startup.command.upgrade", upgrade)
+    # Handlers left by earlier tests may hold a closed capture stream; their
+    # "Logging error" traceback is not what this test checks.
+    monkeypatch.setattr(logging, "raiseExceptions", False)
+    with pytest.raises(SystemExit) as caught:
+        main(["true"])
+    assert str(caught.value) == (
+        f"Not enough free space in {tmp_path} to update the database. "
+        "Free space or enlarge the volume, then start again. Nothing was changed."
+    )
+    output = capsys.readouterr()
+    assert "Traceback" not in output.err + output.out
+    assert "\n" not in str(caught.value)
+
+
+def test_other_migration_operational_errors_are_not_reported_as_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'app.sqlite3'}")
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    busy = sqlite3.OperationalError("database is locked")
+    busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+    def upgrade(*_args: object) -> None:
+        raise OperationalError("CREATE TABLE projects", {}, busy)
+
+    monkeypatch.setattr("kebivo.startup.command.upgrade", upgrade)
+    with pytest.raises(OperationalError):
+        main(["true"])
+
+
+@pytest.mark.parametrize("start", [None, BEFORE_HEAD])
+def test_full_disk_during_migration_changes_nothing(
+    migrations: tuple[Path, Config], start: str | None
+) -> None:
+    database, config = migrations
+    if start is not None:
+        command.upgrade(config, start)
+    before = _schema(database) if database.exists() else []
+
+    # A real SQLITE_FULL: cap the migration connection at the pages the file has now.
+    def cap(dbapi_connection: sqlite3.Connection, _record: object) -> None:
+        pages = dbapi_connection.execute("PRAGMA page_count").fetchone()[0]
+        dbapi_connection.execute(f"PRAGMA max_page_count = {max(pages, 1)}")
+
+    event.listen(Engine, "connect", cap)
+    try:
+        with pytest.raises(StartupError, match="Nothing was changed"):
+            prepare_database(database, config)
+    finally:
+        event.remove(Engine, "connect", cap)
+
+    assert current_revision(database) == start
+    assert (_schema(database) if database.exists() else []) == before
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    prepare_database(database, config)
+    assert current_revision(database) == HEAD
 
 
 def test_lock_permission_error_stops_startup_without_traceback(

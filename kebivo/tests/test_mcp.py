@@ -119,6 +119,11 @@ async def _exercise(
                     and invalid.structured_content["error"]["code"] == "validation_error"
                 )
                 assert invalid.structured_content["error"]["fields"][0]["field"] == "question"
+                missing = await session.call_tool("report_knowledge_gap", {"tags": ["IT"]})
+                assert missing.is_error
+                assert missing.structured_content["error"]["fields"] == [
+                    {"field": "question", "code": "missing", "message": "question is required"}
+                ]
                 unknown = await session.call_tool(
                     "report_knowledge_gap", {"question": "x", "metadata": {"a": 1}}
                 )
