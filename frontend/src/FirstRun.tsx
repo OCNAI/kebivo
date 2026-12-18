@@ -33,20 +33,31 @@ export function FirstRunProvider({ children, navigate }: { children: React.React
 export const SETUP_SAMPLE_NOTICE = 'setup:sample-loaded';
 export const SETUP_PLAIN_NOTICE = 'setup:account-created';
 const CANADA_QUESTION = 'Do you ship to Canada?';
+const WRONG_ANSWER_QUESTION = 'Can I return sale items?';
+const REWORDED_QUESTION = 'How do I update the address on an order I already placed?';
+
+function findGroupId(question: string) {
+  return apiRequest<{ items: { id: string; representative: { question_excerpt: string } }[] }>(`admin/groups?q=${encodeURIComponent(question)}&limit=5`)
+    .then(result => result.items.find(item => item.representative.question_excerpt === question)?.id ?? null, () => null);
+}
 
 function SetupNotice({ withSample, navigate }: { withSample: boolean; navigate: (url: string) => void }) {
   const [canadaHref, setCanadaHref] = React.useState(`/inbox?q=${encodeURIComponent(CANADA_QUESTION)}`);
+  const [more, setMore] = React.useState<{ wrong: string | null; reworded: string | null }>({ wrong: null, reworded: null });
   React.useEffect(() => {
     if (!withSample) return;
     let live = true;
-    apiRequest<{ items: { id: string; representative: { question_excerpt: string } }[] }>(`admin/groups?q=${encodeURIComponent(CANADA_QUESTION)}&limit=5`)
-      .then(result => { const group = result.items.find(item => item.representative.question_excerpt === CANADA_QUESTION); if (live && group) setCanadaHref(`/inbox/groups/${encodeURIComponent(group.id)}`); })
-      .catch(() => {});
+    const groupHref = (id: string | null) => id && `/inbox/groups/${encodeURIComponent(id)}`;
+    void findGroupId(CANADA_QUESTION).then(id => { const href = groupHref(id); if (live && href) setCanadaHref(href); });
+    void Promise.all([findGroupId(WRONG_ANSWER_QUESTION), findGroupId(REWORDED_QUESTION)]).then(([wrong, reworded]) => { if (live) setMore({ wrong: groupHref(wrong), reworded: groupHref(reworded) }); });
     return () => { live = false; };
   }, [withSample]);
   const link = (href: string, label: string) => <a className="app-link" href={href} onClick={event => { event.preventDefault(); navigate(href); }}><strong>{label}</strong></a>;
+  const also = more.wrong && more.reworded ? <> Also see {link(more.wrong, 'a wrong answer')} and {link(more.reworded, 'a reworded repeat')}.</>
+    : more.wrong ? <> Also see {link(more.wrong, 'a wrong answer')}.</>
+    : more.reworded ? <> Also see {link(more.reworded, 'a reworded repeat')}.</> : null;
   return withSample
-    ? <>Sample data loaded. Open {link(canadaHref, CANADA_QUESTION)} to see seven reports collapse into one, then {link('/?create=1', 'Connect your own app')} when you're ready.</>
+    ? <>Sample data loaded. Open {link(canadaHref, CANADA_QUESTION)} to see seven reports collapse into one, then {link('/?create=1', 'Connect your own app')} when you're ready.{also}</>
     : <>Account created. {link('/?create=1', 'Connect your own app')} to send your first report.</>;
 }
 

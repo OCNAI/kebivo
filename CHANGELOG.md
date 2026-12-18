@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After setup with sample data, the notice also links to two sample groups: a wrong answer (the thumbs-down "Can I return sale items?") and a reworded repeat ("How do I update the address on an order I already placed?"). A link is left out if its group isn't there.
 - A resolved group's inbox row now says "1 similar question since" when an open question since the resolve may be the same one in other words, as its group page does. Before, the row said "no exact repeats since" while the group page listed the possible repeat. The suggestion still only points: nothing reopens. Resolved rows in the group list return the count as `similar_since_resolved`, from 0 to 3; strict clients that reject unknown fields need to allow it. The search behind the group page's list and the LLM judge's candidates now starts from the matching reports, so it is faster on large projects.
 - The group page labels a report's `previous_answer` as **Bot said**, as the inbox row does, instead of **Previous answer**. The API field is unchanged.
 - In the sample data, the thumbs-down group "Can I return sale items?" has an administrator note that says what to check before fixing the bot's answer.
