@@ -49,7 +49,7 @@ read -rsp 'Project token: ' KEBIVO_TOKEN && export KEBIVO_TOKEN; printf '\n'
 
 Run `python3 report_gap.py` in that same shell. It prints a result with `status: accepted` and an `event_id`. Open **Inbox** and find **Do you ship to Canada?** in your project. The report appears as a group row; repeat the command with the same `turn_id` to replay the same event without adding an occurrence. Use a new `turn_id` for a new user turn. Keep that ID stable across retries, including after a timeout.
 
-[Feedback management](feedback-management.md) shows what to do with the group next: set its status, add a note, and resolve it once your docs answer the question.
+Next, see [Feedback management](feedback-management.md) to set a status, add a note and resolve the group.
 
 Only identical wording is grouped by default, ignoring case, spacing and trailing punctuation, so "Do you ship to Canada?" and "Can you deliver to Canada?" become two groups. Your bot already has a model, so connect it as the judge to group paraphrases: add it under **Settings → LLM providers**, then set the project to semantic deduplication with the LLM judge method. See [deduplication](deduplication.md).
 
