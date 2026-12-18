@@ -1,3 +1,4 @@
+import logging
 import os
 import shutil
 import sqlite3
@@ -201,6 +202,9 @@ def test_full_disk_during_migration_stops_startup_with_one_line(
         raise OperationalError("CREATE TABLE projects", {}, full)
 
     monkeypatch.setattr("kebivo.startup.command.upgrade", upgrade)
+    # Handlers left by earlier tests may hold a closed capture stream; their
+    # "Logging error" traceback is not what this test checks.
+    monkeypatch.setattr(logging, "raiseExceptions", False)
     with pytest.raises(SystemExit) as caught:
         main(["true"])
     assert str(caught.value) == (
