@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Clearer errors and a more accurate inbox: a missing field or a full disk now says what to fix, a resolved inbox row shows when a reworded repeat may have come in, and only **Send test event** can mark a report as a test.
+
 - A REST report or MCP tool call that leaves out a required field now says which one: the field error's message is `question is required` instead of `Invalid value`. The field, the code `missing` and the response shape are unchanged, and the message never includes what was sent.
 - If `/data` fills up during the pre-upgrade backup, startup now says "Not enough free space in /data to back up the database before updating it. Free space or enlarge the volume, then start again. The database was not changed." and removes the partial copy. If it fills while creating or migrating the database, the one-line message now ends with "The database was not changed." The migration runs in one transaction, so SQLite rolls all of it back. See [Startup stopped](docs/self-hosting.md#startup-stopped).
 - `reset-password --password-stdin` now shows in `reset-password --help` and works with one piped line, as the hint for runs without a terminal says. Before, it read two lines and failed with "Passwords do not match" on one. A second non-empty line still has to match. [Self-hosting](docs/self-hosting.md#administrator-access) has a scripted example.
@@ -11,6 +13,10 @@
 - In the sample data, the thumbs-down group "Can I return sale items?" has an administrator note that says what to check before fixing the bot's answer.
 - **Start with sample data** now shows the 0.6.1 features. The Shop assistant sample has a thumbs-down report whose inbox row says "Bot said: Yes, all items can be returned within 30 days.", and an open question, "How do I update the address on an order I already placed?", that the resolved delivery-address group points to as a possible reworded repeat. The sample now has 16 groups and 47 reports.
 - Kebivo now drops the tag `kebivo-test` from reports sent through REST or MCP, and stores the rest of the report as normal. Only **Send test event** marks a report as a test. Before, a client that sent the tag could keep a report from reopening a resolved group, leave it out of "reports since you resolved it", and mark its webhook deliveries `test: true`. Kebivo now also spots the tag by its normalized form, so **Send test event** still counts as a test in a project where an older `kebivo-test` tag has another display name, such as `Kebivo Test`.
+
+### Upgrade
+
+Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). 0.6.2 adds no migration, so a 0.6.1 or 0.6.0 image still starts on the database if you roll back, and an upgrade from 0.6.x makes no pre-upgrade copy. Rolling back brings back the old handling of a client-sent `kebivo-test` tag and the traceback when `/data` fills up during startup. Strict clients that reject unknown fields need to allow `similar_since_resolved` on resolved rows of the admin group list. The shape of report requests and responses, `gaps:read` items and webhook payloads is unchanged. A missing required field now has a different `message`, so match on its `code` (`missing`), which is unchanged. Stop the old container, pull `ghcr.io/ocnai/kebivo:0.6.2` (or update source and rebuild), start it on the same volume with the same options, and check `/health/ready`.
 
 ## 0.6.1 — 2026-12-14
 
