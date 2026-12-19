@@ -139,11 +139,11 @@ def test_reworded_count_stays_in_project_and_event_type(
     resolved, reworded = PROBES[0]
     group_id = _gap(client, token, resolved)
     _resolve(client, group_id)
-    searched: list[str] = []
+    searched: list[tuple[str, int | None]] = []
     original_search = returned_since_resolved
 
     def track_search(*args: Any, **kwargs: Any) -> Any:
-        searched.append(args[1].id)
+        searched.append((args[1].id, kwargs.get("unscoped_hits")))
         return original_search(*args, **kwargs)
 
     monkeypatch.setattr(admin_groups, "returned_since_resolved", track_search)
@@ -154,7 +154,9 @@ def test_reworded_count_stays_in_project_and_event_type(
         assert response.status_code == 200
         row = next(item for item in response.json()["items"] if item["id"] == group_id)
         assert row["similar_since_resolved"] == expected
-        assert searched == ([group_id] if expected else [])
+        # The list searches the whole index and narrows afterwards; the scoped search costs
+        # about 0.4 s a row on a large project.
+        assert searched == ([(group_id, admin_groups.LIST_SEARCH_HITS)] if expected else [])
         assert len(_similar(client, group_id, since_resolved="true")) == expected
 
     other = create_project(client, "beta")

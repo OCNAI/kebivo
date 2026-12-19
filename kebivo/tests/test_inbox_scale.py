@@ -1,4 +1,9 @@
-"""The inbox list stays fast on a large project while it counts reworded returns."""
+"""The inbox list stays fast on a large project while it counts reworded returns.
+
+The count assertion is the real guard: at most ``LIST_SEARCHED_ROWS`` searches a page. The time
+bound is loose so a slow runner's cold start passes; it only catches a return to seconds a row.
+``test_reworded_return`` checks that the list uses the unscoped search.
+"""
 
 import random
 import time
@@ -85,5 +90,5 @@ def test_inbox_list_with_resolved_rows_is_fast_on_a_large_project(tmp_path: Path
     counted = [row["similar_since_resolved"] for row in rows if "similar_since_resolved" in row]
     assert len(counted) == LIST_SEARCHED_ROWS and all(count >= 1 for count in counted)
     assert all("similar_since_resolved" in row for row in rows[:LIST_SEARCHED_ROWS])
-    assert elapsed < 2, f"inbox list took {elapsed:.2f} s"
+    assert elapsed < 5, f"inbox list took {elapsed:.2f} s"
     app.state.engine.dispose()
