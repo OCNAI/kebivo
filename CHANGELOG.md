@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The 0.6.2 MCP `submit_feedback` tool also passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
+
 ## 0.6.2 — 2026-12-19
 
 Clearer errors and a more accurate inbox: a missing field or a full disk now says what to fix, a resolved inbox row shows when a reworded repeat may have come in, and only **Send test event** can mark a report as a test.
