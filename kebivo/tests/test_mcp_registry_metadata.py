@@ -43,6 +43,10 @@ def test_sdk_frontend_and_example_versions_match_pyproject() -> None:
     assert lock["packages"][""]["version"] == version, "frontend/package-lock.json packages['']"
     langchain = (ROOT / "examples/frameworks/langchain/README.md").read_text()
     assert re.findall(r"run `ghcr\.io/ocnai/kebivo:([0-9.]+)`", langchain) == [version]
+    docs_index = (ROOT / "docs/index.md").read_text()
+    # The docs home page names the current release and links its notes.
+    assert re.findall(r"\*\*New in ([0-9.]+):\*\*", docs_index) == [version], "docs/index.md"
+    assert re.findall(r"/releases/tag/v([0-9.]+)\)", docs_index) == [version], "docs/index.md"
 
 
 def test_package_runs_the_documented_container() -> None:
