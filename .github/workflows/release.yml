@@ -106,6 +106,8 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          sbom: true
+          provenance: mode=max
           tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
           build-args: |
             KEBIVO_VERSION=${{ steps.meta.outputs.version }}
