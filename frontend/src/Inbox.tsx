@@ -50,8 +50,10 @@ export function FollowUp({ group }: { group: FollowUpInfo }) {
     ? <span className="follow-up-traffic">This project sent {others} other {others === 1 ? 'report' : 'reports'} in that time.</span>
     : <span className="follow-up-traffic follow-up-warning">No reports at all from this project since. {group.project ? <a className="app-link" href={`/?project=${encodeURIComponent(group.project.id)}`}>Check the integration.</a> : 'Check the integration.'}</span>;
   // An exact repeat reopens the group, but a reworded one opens a new group: with other traffic,
-  // "no new reports" could be false.
-  const since = similar > 0 ? <> · {similar} similar {similar === 1 ? 'question' : 'questions'} since</> : <>, {others === 0 ? 'no new reports since' : 'no exact repeats since'}</>;
+  // "no new reports" could be false. The list searches only its first rows and leaves the count
+  // out on the rest; those can't say "no exact repeats" either.
+  const unsearched = group.similar_since_resolved === undefined && others !== 0;
+  const since = similar > 0 ? <> · {similar} similar {similar === 1 ? 'question' : 'questions'} since</> : unsearched ? null : <>, {others === 0 ? 'no new reports since' : 'no exact repeats since'}</>;
   return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>{since}</span>{traffic}{note}</span>;
 }
 

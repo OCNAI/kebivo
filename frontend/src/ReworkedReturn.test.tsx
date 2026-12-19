@@ -175,9 +175,16 @@ describe('a resolved question that came back reworded', () => {
   });
 
   it('says no exact repeats, not no new reports, while the project keeps reporting', () => {
-    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, project: { id: 'p1' } }} />));
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, similar_since_resolved: 0, project: { id: 'p1' } }} />));
     expect(container.textContent).toContain('no exact repeats since');
     expect(container.textContent).not.toContain('no new reports');
+    expect(container.textContent).toContain('This project sent 2 other reports in that time.');
+  });
+
+  it('claims nothing about repeats on a row the list did not search', () => {
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, project: { id: 'p1' } }} />));
+    expect(container.querySelector('.follow-up > span')?.textContent).toMatch(/^Resolved .+$/);
+    expect(container.textContent).not.toMatch(/no (new|exact)|similar|·/);
     expect(container.textContent).toContain('This project sent 2 other reports in that time.');
   });
 });
