@@ -99,10 +99,15 @@ def candidates(
     first_seen_after: datetime | None = None,
     resolved_before: datetime | None = None,
     relative_floor: float | None = None,
+    unscoped_hits: int | None = None,
 ) -> list[Candidate]:
     """bm25 candidate groups for ``question``.
 
     ``status``, ``first_seen_after`` and ``resolved_before`` narrow the groups searched.
+    ``unscoped_hits`` skips that narrowing inside the word search: it takes that many top
+    hits from the whole index and narrows them afterwards. Listing the events of every
+    narrowed group cost about 0.4 s a search at 50k reports; this costs tens of ms, but can
+    miss a group whose best match ranks below that many hits.
     ``relative_floor`` drops rows scoring less than that share of the best row's score, so
     a list never pads itself with groups that only share a weak word.
     """
@@ -111,14 +116,15 @@ def candidates(
         return []
     query = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
     narrowed = status is not None or first_seen_after is not None or resolved_before is not None
-    # CROSS JOIN keeps SQLite's join order: start from the at most 200 hits, not from every
-    # group in the project. The inbox runs this once per resolved row on the page.
+    scoped = narrowed and unscoped_hits is None
+    # CROSS JOIN keeps SQLite's join order: start from the hits, not from every group in
+    # the project.
     rows = db.execute(
         text("""
         WITH scope AS (
           SELECT m.event_id FROM feedback_groups g
           JOIN feedback_group_members m ON m.group_id=g.id
-          WHERE :narrowed AND g.project_id=:project AND g.event_type=:type
+          WHERE :scoped AND g.project_id=:project AND g.event_type=:type
             AND (:status IS NULL OR g.status=:status)
             AND (:after IS NULL OR g.first_seen_at > :after)
             AND (:before IS NULL OR g.resolved_at < :before)
@@ -126,8 +132,8 @@ def candidates(
         hits AS (
           SELECT event_id, bm25(feedback_search) AS score FROM feedback_search
           WHERE question MATCH :query
-            AND (NOT :narrowed OR event_id IN (SELECT event_id FROM scope))
-          ORDER BY score LIMIT 200
+            AND (NOT :scoped OR event_id IN (SELECT event_id FROM scope))
+          ORDER BY score LIMIT :hits
         )
         SELECT g.id, representative.id, representative.question, MIN(hits.score) AS score
         FROM hits
@@ -152,7 +158,8 @@ def candidates(
             "type": event_type,
             "exclude": exclude_group_id,
             "limit": limit,
-            "narrowed": narrowed,
+            "scoped": scoped,
+            "hits": unscoped_hits or 200,
             "status": status,
             "after": first_seen_after,
             "before": resolved_before,
@@ -165,9 +172,12 @@ def candidates(
     return found
 
 
-def returned_since_resolved(db: Session, group: FeedbackGroup, question: str) -> list[Candidate]:
+def returned_since_resolved(
+    db: Session, group: FeedbackGroup, question: str, *, unscoped_hits: int | None = None
+) -> list[Candidate]:
     """Open groups first seen after ``group`` was resolved that may ask ``question`` again in
-    other words. The group page lists them; the inbox counts them. Suggest-only."""
+    other words. The group page lists them; the inbox counts them, passing ``unscoped_hits``
+    because it searches once per resolved row. Suggest-only."""
     return candidates(
         db,
         group.project_id,
@@ -178,6 +188,7 @@ def returned_since_resolved(db: Session, group: FeedbackGroup, question: str) ->
         status="open",
         first_seen_after=group.resolved_at or group.status_changed_at,
         relative_floor=SIMILAR_RELATIVE_FLOOR,
+        unscoped_hits=unscoped_hits,
     )
 
 

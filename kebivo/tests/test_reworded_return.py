@@ -142,9 +142,9 @@ def test_reworded_count_stays_in_project_and_event_type(
     searched: list[str] = []
     original_search = returned_since_resolved
 
-    def track_search(*args: Any) -> Any:
+    def track_search(*args: Any, **kwargs: Any) -> Any:
         searched.append(args[1].id)
-        return original_search(*args)
+        return original_search(*args, **kwargs)
 
     monkeypatch.setattr(admin_groups, "returned_since_resolved", track_search)
 

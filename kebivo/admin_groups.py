@@ -276,12 +276,21 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
     }
 
 
+# Each word search costs tens of ms on a large project, so the inbox list runs at most this
+# many per page, on its first resolved rows that have anything to search. The rest omit the
+# count and read as they did before it existed. Each search takes the top hits from the whole
+# index and narrows them afterwards.
+LIST_SEARCHED_ROWS = 10
+LIST_SEARCH_HITS = 1000
+
+
 def _similar_since_resolved(
     db: Session, resolved: list[tuple[FeedbackGroup, FeedbackEvent]]
 ) -> dict[str, int]:
     """How many open questions since each resolve may be the same one reworded: the count
     behind the group page's list. One statement finds the groups that have any open group
-    first seen after their resolve; only those run the word search."""
+    first seen after their resolve; the others count 0 without a search. Rows past the first
+    ``LIST_SEARCHED_ROWS`` searches are left out."""
     if not resolved:
         return {}
     later = aliased(FeedbackGroup)
@@ -299,12 +308,18 @@ def _similar_since_resolved(
             )
         )
     )
-    return {
-        group.id: len(returned_since_resolved(db, group, event.question))
-        if group.id in searchable
-        else 0
-        for group, event in resolved
-    }
+    counts: dict[str, int] = {}
+    searches = 0
+    for group, event in resolved:
+        if group.id not in searchable:
+            counts[group.id] = 0
+        elif searches < LIST_SEARCHED_ROWS:
+            searches += 1
+            found = returned_since_resolved(
+                db, group, event.question, unscoped_hits=LIST_SEARCH_HITS
+            )
+            counts[group.id] = len(found)
+    return counts
 
 
 def _reports_since_resolved(
