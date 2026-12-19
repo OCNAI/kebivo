@@ -4,6 +4,7 @@ The lock is an exclusive ``flock`` on ``<data dir>/.kebivo.lock``. Its descripto
 inherited by the app process through ``exec``, so it is held until the app exits.
 """
 
+import errno
 import fcntl
 import os
 import sqlite3
@@ -17,6 +18,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
+from sqlalchemy.exc import OperationalError
 
 from kebivo.settings import Settings, SettingsError
 
@@ -113,6 +115,8 @@ def backup_before_upgrade(database: Path, revision: str, known: set[str]) -> Pat
             os.fsync(output.fileno())
         if result.returncode != 0:
             detail = result.stderr.decode(errors="replace").strip() or f"exit {result.returncode}"
+            if result.returncode == errno.ENOSPC:
+                raise StartupError(_backup_disk_full_message(database))
             raise StartupError(f"Pre-upgrade backup failed, not migrating: {detail}")
         os.replace(temporary, target)
         _fsync_directory(database.parent)
@@ -153,10 +157,44 @@ def prepare_database(database: Path, config: Config) -> Path | None:
         )
     backup = None
     if revision is not None and revision != head:
-        backup = backup_before_upgrade(database, revision, known)
+        try:
+            backup = backup_before_upgrade(database, revision, known)
+        except (OSError, sqlite3.Error) as exc:
+            if not _disk_full(exc):
+                raise
+            raise StartupError(_backup_disk_full_message(database)) from None
         print(f"Kebivo: backed up the database before upgrading to {backup}", flush=True)
-    command.upgrade(config, "head")
+    try:
+        command.upgrade(config, "head")
+    except OperationalError as exc:
+        if not _disk_full(exc):
+            raise
+        # Migrations run in one transaction, so SQLite rolled all of it back.
+        raise StartupError(
+            f"Not enough free space in {database.parent} to update the database. "
+            "Free space or enlarge the volume, then start again. The database was not changed."
+        ) from None
     return backup
+
+
+def _backup_disk_full_message(database: Path) -> str:
+    return (
+        f"Not enough free space in {database.parent} to back up the database before updating it. "
+        "Free space or enlarge the volume, then start again. The database was not changed."
+    )
+
+
+def _disk_full(exc: BaseException) -> bool:
+    if isinstance(exc, OperationalError):
+        return isinstance(exc.orig, BaseException) and _disk_full(exc.orig)
+    if isinstance(exc, OSError):
+        return exc.errno == errno.ENOSPC
+    if not isinstance(exc, sqlite3.Error):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return bool(code & 0xFF == sqlite3.SQLITE_FULL)
+    return str(exc).lower() == "database or disk is full"
 
 
 def main(argv: list[str]) -> None:

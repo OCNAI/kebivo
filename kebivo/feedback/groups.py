@@ -16,8 +16,8 @@ from kebivo.models import (
     now_utc,
 )
 
-# "Send test event" adds this tag. A client can add it too, which hides a nudge, keeps
-# the report from reopening a resolved group, and marks its deliveries as tests.
+# Only "Send test event" adds this tag; ingest drops it from client reports. It hides a
+# nudge, keeps the report from reopening a resolved group, and marks its deliveries as tests.
 TEST_EVENT_TAG = "kebivo-test"
 
 
@@ -25,7 +25,7 @@ def _is_test(db: Session, event_id: str) -> bool:
     query = (
         select(FeedbackEventTag.event_id)
         .join(Tag, Tag.id == FeedbackEventTag.tag_id)
-        .where(FeedbackEventTag.event_id == event_id, Tag.name == TEST_EVENT_TAG)
+        .where(FeedbackEventTag.event_id == event_id, Tag.slug == TEST_EVENT_TAG)
     )
     return db.scalar(query.limit(1)) is not None
 

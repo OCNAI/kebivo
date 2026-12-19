@@ -28,6 +28,7 @@ from kebivo.models import (
 from kebivo.tests.test_feedback_submission import post, setup
 from kebivo.tests.test_group_follow_up import QUESTION, _group, _resolve
 from kebivo.tests.test_projects import write_headers
+from kebivo.tests.test_reworded_return import setup as migrated_setup
 from kebivo.worker.runner import Worker
 
 OTHER = {"event_type": "knowledge_gap", "question": "Is there a student discount?"}
@@ -80,7 +81,7 @@ def _queue(app: FastAPI, now: datetime) -> list[Delivery]:
 
 
 def test_history_features_work_after_a_retention_run(tmp_path: Path) -> None:
-    client, app, project, token = setup(tmp_path)
+    client, app, project, token = migrated_setup(tmp_path)
     now = datetime.now(UTC)
     # A slot three days back keeps the next one days away, whenever the test runs.
     anchor = (now - timedelta(days=3)).astimezone()

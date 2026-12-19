@@ -10,7 +10,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const now = Date.now();
 const daysAgo = (days: number) => new Date(now - days * 86400000).toISOString();
 const base = { project: { id: 'p1', name: 'Support', slug: 'support' }, event_type: 'knowledge_gap', tags: [], occurrence_count: 3, first_seen_at: daysAgo(10), last_seen_at: daysAgo(5), delivery_summary: { delivered: 0, in_progress: 0, failed: 0 } };
-const quiet = { ...base, id: 'g1', representative: { event_id: 'e1', question_excerpt: 'Do you ship to Canada?' }, status: 'resolved', resolved_at: daysAgo(3), reopened: null, resolution_note: { id: 'n1', body: 'Added Canada to the FAQ' } };
+const quiet = { ...base, id: 'g1', representative: { event_id: 'e1', question_excerpt: 'Do you ship to Canada?' }, status: 'resolved', resolved_at: daysAgo(3), reopened: null, resolution_note: { id: 'n1', body: 'Added Canada to the FAQ' }, similar_since_resolved: 0 };
 const back = { ...base, id: 'g2', representative: { event_id: 'e2', question_excerpt: 'Can I return an item?' }, status: 'open', resolved_at: null, reopened: { reopened_at: daysAgo(1), resolved_at: '2026-11-10T12:00:00Z', new_occurrences: 2 }, resolution_note: null };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 

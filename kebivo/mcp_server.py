@@ -18,7 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from kebivo.admin_groups import STATUSES
 from kebivo.auth import _peer_ip
-from kebivo.errors import error_response
+from kebivo.errors import error_response, field_message
 from kebivo.feedback.ingest import (
     InvalidIdempotencyKey,
     InvalidSubmission,
@@ -237,7 +237,11 @@ def _validation_error(fields: list[tuple[str | None, str]]) -> types.CallToolRes
             "error": {
                 "code": "validation_error",
                 "fields": [
-                    {"field": field, "code": code, "message": _MESSAGES.get(code, "Invalid value")}
+                    {
+                        "field": field,
+                        "code": code,
+                        "message": _MESSAGES.get(code) or field_message(field, code),
+                    }
                     for field, code in fields
                 ],
             }
@@ -378,7 +382,7 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
                 payload,
                 key,
                 submitted_via="mcp",
-                client_ip=ctx.request.client.host if ctx.request.client else "unknown",
+                client_ip=ctx.request.state.mcp_peer_ip,
             )
         except InvalidSubmission as exc:
             return _validation_error(
@@ -440,9 +444,10 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
 
     async def endpoint(scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
+        peer_ip = _peer_ip(request)
         try:
             app.state.feedback_limiter.check(
-                "ip", _peer_ip(request), app.state.settings.feedback_rate_limit_per_ip
+                "ip", peer_ip, app.state.settings.feedback_rate_limit_per_ip
             )
         except HTTPException as exc:
             response = error_response(
@@ -488,7 +493,7 @@ def install_mcp_route(app: Any) -> Server[Any] | None:
             response.headers["Allow"] = "POST"
             await response(scope, receive, send)
             return
-        scope.setdefault("state", {})["mcp_principal"] = principal
+        scope.setdefault("state", {}).update(mcp_principal=principal, mcp_peer_ip=peer_ip)
         await sdk_app(scope, receive, send)
 
     class ExactEndpoint:

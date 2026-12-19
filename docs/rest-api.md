@@ -57,7 +57,7 @@ The body must be a JSON object sent as `application/json`. Unknown fields are re
 | `context` | Both | Up to 4,000 characters of relevant context. |
 | `agent_id` | Both | Up to 128 characters, identifies the reporting assistant. |
 | `conversation_id`, `source_event_id`, `user_reference` | Both | Up to 256 characters each. Your own identifiers; Kebivo does not interpret them. From 0.6.0, `conversation_id` and `source_event_id` are sent unchanged to [webhook receivers](destinations.md#webhook-payload-and-verification), so check what you put in them: no phone numbers, email addresses or other personal identifiers. There is no setting to leave them out. `user_reference` is never sent. |
-| `tags` | Both | Up to 20 strings, each 1–64 characters after normalization. Normalized, deduplicated and combined with the project's default tags. Tags drive [routing](routing.md). |
+| `tags` | Both | Up to 20 strings, each 1–64 characters after normalization. Normalized, deduplicated and combined with the project's default tags. Tags drive [routing](routing.md). Kebivo drops `kebivo-test`, which only **Send test event** can add. |
 | `metadata` | Both | JSON object, at most 8,192 bytes serialized and 8 levels deep. |
 
 Do not send secrets or more personal data than the knowledge maintainers need: the event is stored unencrypted and may be delivered to webhooks and email.
@@ -89,6 +89,8 @@ Errors use one envelope:
 ```json
 {"error":{"code":"validation_error","message":"Invalid request","details":{"fields":[{"field":"question","code":"string_too_short","message":"Invalid value"}]},"request_id":"..."}}
 ```
+
+A required field that is missing has `"code":"missing"` and the message `<field> is required`, for example `question is required`. Other field errors say `Invalid value`.
 
 The `request_id` is also in the `X-Request-ID` response header; include it when you report a problem. Error messages never echo submitted content.
 

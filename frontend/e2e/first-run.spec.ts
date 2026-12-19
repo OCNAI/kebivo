@@ -34,10 +34,12 @@ test('setup with sample data leads to a connected project; only a real report sh
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const externalRequests: string[] = [];
+  const inboxApiRequests: string[] = [];
   const origin = new URL(baseURL!).origin;
   page.on('request', request => {
     const url = request.url();
     if (/^https?:/.test(url) && new URL(url).origin !== origin) externalRequests.push(url);
+    if (new URL(url).origin === origin && new URL(page.url()).pathname === '/inbox' && /\/api\/v1\/admin\/groups(?:\/|\?|$)/.test(new URL(url).pathname + new URL(url).search)) inboxApiRequests.push(new URL(url).pathname + new URL(url).search);
   });
 
   await page.goto(`/setup#token=${process.env.E2E_SETUP_TOKEN}`);
@@ -49,13 +51,50 @@ test('setup with sample data leads to a connected project; only a real report sh
 
   // The notice says what to do next and links both steps.
   const notice = page.locator('.sample-announcement');
-  await expect(notice).toHaveText("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready.");
+  await expect(notice).toHaveText("Sample data loaded. Open Do you ship to Canada? to see seven reports collapse into one, then Connect your own app when you're ready. Also see a wrong answer and a reworded repeat.");
   await expect(notice.getByRole('link', { name: 'Do you ship to Canada?' })).toHaveAttribute('href', /^\/inbox\/groups\/[^/]+$/);
+  // The extra links open the thumbs-down group and the reworded repeat, the same groups as their inbox rows.
+  const rowHref = (question: string) => page.locator('.group-table tbody tr').filter({ hasText: question }).locator('a').first().getAttribute('href');
+  await expect(notice.getByRole('link', { name: 'a wrong answer' })).toHaveAttribute('href', (await rowHref('Can I return sale items?'))!);
+  await expect(notice.getByRole('link', { name: 'a reworded repeat' })).toHaveAttribute('href', (await rowHref('How do I update the address on an order I already placed?'))!);
   await expect(page.locator('.sample-banner')).toHaveText('Sample data.Connect your own appRemove');
   expect((await page.locator('.sample-banner').boundingBox())!.height).toBeLessThanOrEqual(48);
+  // A resolved group with a possible reworded repeat says so, as its group page does; one without keeps "no exact repeats".
+  const sampleRow = (question: string) => page.locator('.group-table tbody tr').filter({ hasText: question }).locator('.follow-up');
+  await expect(sampleRow('Can I change my delivery address after ordering?')).toContainText(/^Resolved .+ · 1 similar question since/);
+  await expect(sampleRow('Where is the OpenAPI schema published?')).toContainText(/^Resolved .+, no exact repeats since/);
+  await expect.poll(() => inboxApiRequests.filter(url => new URL(url, baseURL!).pathname === '/api/v1/admin/groups' && new URL(url, baseURL!).searchParams.get('limit') === '50').length).toBe(1);
+  expect(inboxApiRequests.some(url => url.includes('/similar'))).toBe(false);
   await page.screenshot({ path: path.join(ARTIFACTS, 'inbox-notice-1280.png') });
   await noSeriousAxeViolations(page, 'inbox with the setup notice');
-  await notice.getByRole('link', { name: 'Connect your own app' }).click();
+
+  const deliveryGroupHref = await page.locator('.group-table tbody tr').filter({ hasText: 'Can I change my delivery address after ordering?' }).locator('a').first().getAttribute('href');
+  expect(deliveryGroupHref).toMatch(/^\/inbox\/groups\//);
+  for (const width of [1280, 390]) {
+    if (width === 390) await page.locator('a[href="/inbox"]').first().click();
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+    const deliveryRow = width === 390
+      ? page.locator('.group-card').filter({ hasText: 'Can I change my delivery address after ordering?' })
+      : page.locator('.group-table tbody tr').filter({ hasText: 'Can I change my delivery address after ordering?' });
+    await deliveryRow.locator('a').first().click();
+    await expect(page.locator('.follow-up')).toContainText(/· 1 similar question since/);
+    await expect(page.locator('.returned-suggestion')).toContainText('1 new question since you resolved this might be the same');
+    await expect(page.locator('.returned-suggestion')).toContainText('How do I update the address on an order I already placed?');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await noSeriousAxeViolations(page, `delivery group detail at ${width}px`);
+    await page.screenshot({ path: path.join(ARTIFACTS, `delivery-group-${width}.png`), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('a[href="/inbox"]').first().click();
+  await expect(page.getByRole('heading', { name: 'Group inbox', level: 1 })).toBeVisible();
+  const saleGroup = page.locator('.group-table tbody tr').filter({ hasText: 'Can I return sale items?' });
+  await saleGroup.locator('a').first().click();
+  await expect(page.getByText("Customers gave this answer a thumbs-down. Check whether sale items are final sale, then fix the bot's answer.", { exact: true })).toBeVisible();
+  await expect(page.locator('dt').filter({ hasText: /^Bot said$/ })).toBeVisible();
+  await expect(page.getByText('Yes, all items can be returned within 30 days.', { exact: true })).toBeVisible();
+  await page.locator('a[href="/inbox"]').first().click();
+  await expect(page.getByRole('heading', { name: 'Group inbox', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Connect your own app' }).click();
 
   // A first project needs only a name; the rest waits under More options with the defaults.
   await expect(page.getByRole('heading', { name: 'Create a project' })).toBeVisible();
@@ -209,8 +248,12 @@ test('setup with sample data leads to a connected project; only a real report sh
   await expect(small.getByRole('heading', { name: 'Group inbox', level: 1 })).toBeVisible();
   await small.evaluate(() => window.dispatchEvent(new CustomEvent('first-run-notice', { detail: 'setup:sample-loaded' })));
   await expect(small.locator('.sample-announcement')).toContainText('seven reports collapse into one');
+  const sampleCard = (question: string) => small.locator('.group-card').filter({ hasText: question }).locator('.follow-up');
+  await expect(sampleCard('Can I change my delivery address after ordering?')).toContainText(/^Resolved .+ · 1 similar question since/);
+  await expect(sampleCard('Where is the OpenAPI schema published?')).toContainText(/^Resolved .+, no exact repeats since/);
   await noHorizontalScroll(small);
   await small.screenshot({ path: path.join(ARTIFACTS, 'inbox-notice-390.png') });
+  await noSeriousAxeViolations(small, 'sample inbox at 390px');
   await small.goto('/?create=1');
   await expect(small.getByRole('heading', { name: 'Create a project' })).toBeVisible();
   await small.getByLabel('Name', { exact: true }).fill('My phone bot');
@@ -247,6 +290,8 @@ test('setup with sample data leads to a connected project; only a real report sh
   await page.getByRole('button', { name: 'Remove sample data' }).first().click();
   await page.getByRole('dialog', { name: 'Remove sample data?' }).getByRole('button', { name: 'Remove sample data' }).click();
   await expect(page.locator('.sample-banner')).toHaveCount(0);
+  const remainingGroups = await admin.call<{ items: { representative: { question_excerpt: string } }[] }>('GET', '/admin/groups?limit=100');
+  expect(remainingGroups.items.some(group => group.representative.question_excerpt === 'Can I return sale items?')).toBe(false);
 
   await context.close();
   await api.dispose();

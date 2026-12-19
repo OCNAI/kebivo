@@ -46,7 +46,9 @@ describe('a resolved question that came back reworded', () => {
     await act(async () => { root.render(<GroupDetail groupId="r1" navigate={() => {}} />); await tick(); await tick(); });
     const hint = container.querySelector('.returned-suggestion')!;
     expect(hint.textContent).toBe('1 new question since you resolved this might be the same:Can you deliver to Canada? Review');
-    expect(container.querySelector('.follow-up')?.textContent).toContain('no exact repeats since');
+    // The header line agrees with the list under it, as the inbox row does.
+    expect(container.querySelector('.follow-up')?.textContent).toMatch(/^Resolved .+ · 1 similar question since/);
+    expect(container.querySelector('.follow-up')?.textContent).not.toContain('no exact repeats');
     // Suggesting is all it does: nothing is written.
     expect(writes).toEqual([]);
     await act(async () => { hint.querySelector('button')!.click(); await tick(); await tick(); });
@@ -142,10 +144,47 @@ describe('a resolved question that came back reworded', () => {
     } finally { similar.r1 = [{ group_id: 'n1', question_excerpt: 'Can you deliver to Canada?', status: 'open', resolved_at: null }]; }
   });
 
+  it('counts similar questions since the resolve instead of saying no exact repeats', () => {
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, similar_since_resolved: 1, project: { id: 'p1' } }} />));
+    expect(container.querySelector('.follow-up > span')?.textContent).toMatch(/^Resolved .+ · 1 similar question since$/);
+    expect(container.textContent).not.toContain('no exact repeats');
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: new Date().toISOString(), reports_since_resolved: null, similar_since_resolved: 2, project: { id: 'p1' } }} />));
+    expect(container.querySelector('.follow-up > span')?.textContent).toMatch(/· 2 similar questions since$/);
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: new Date().toISOString(), reports_since_resolved: 0, similar_since_resolved: 1, project: { id: 'p1' } }} />));
+    expect(container.textContent).toMatch(/· 1 similar question since$/);
+    expect(container.textContent).not.toContain('Check the integration');
+  });
+
+  it('takes the inbox count from the list, without a request per row', async () => {
+    const { Inbox } = await import('./Inbox');
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes('/admin/groups?')) return new Response(JSON.stringify({ next_cursor: null, items: [
+        { ...groups.r1, representative: { event_id: 'e1', question_excerpt: 'Do you ship to Canada?' }, project: { id: 'p1', name: 'Shop', slug: 'shop' }, similar_since_resolved: 1, tags: [], first_seen_at: resolvedAt, last_seen_at: resolvedAt, delivery_summary: { delivered: 0, in_progress: 0, failed: 0 } },
+        { ...groups.r1, id: 'r2', representative: { event_id: 'e5', question_excerpt: 'Where is the API schema?' }, project: { id: 'p1', name: 'Shop', slug: 'shop' }, similar_since_resolved: 0, tags: [], first_seen_at: resolvedAt, last_seen_at: resolvedAt, delivery_summary: { delivered: 0, in_progress: 0, failed: 0 } },
+      ] }));
+      return new Response(JSON.stringify({ items: [], next_cursor: null }));
+    }) as typeof fetch;
+    window.history.replaceState({}, '', '/inbox');
+    await act(async () => { root.render(<Inbox path="/inbox" navigate={() => {}} />); await tick(); await tick(); });
+    const rows = [...container.querySelectorAll('tbody tr .follow-up > span:first-child')].map(row => row.textContent);
+    expect(rows[0]).toMatch(/^Resolved .+ · 1 similar question since$/);
+    expect(rows[1]).toMatch(/^Resolved .+, no exact repeats since$/);
+    expect(requests.some(url => url.includes('/similar'))).toBe(false);
+  });
+
   it('says no exact repeats, not no new reports, while the project keeps reporting', () => {
-    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, project: { id: 'p1' } }} />));
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, similar_since_resolved: 0, project: { id: 'p1' } }} />));
     expect(container.textContent).toContain('no exact repeats since');
     expect(container.textContent).not.toContain('no new reports');
+    expect(container.textContent).toContain('This project sent 2 other reports in that time.');
+  });
+
+  it('claims nothing about repeats on a row the list did not search', () => {
+    act(() => root.render(<FollowUp group={{ status: 'resolved', resolved_at: resolvedAt, reports_since_resolved: 2, project: { id: 'p1' } }} />));
+    expect(container.querySelector('.follow-up > span')?.textContent).toMatch(/^Resolved .+$/);
+    expect(container.textContent).not.toMatch(/no (new|exact)|similar|·/);
     expect(container.textContent).toContain('This project sent 2 other reports in that time.');
   });
 });

@@ -45,6 +45,20 @@ if [[ ! "$top_heading" =~ ^'## '"$version"' — '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] 
   echo "CHANGELOG.md must start with ## $version — a valid YYYY-MM-DD date; found: ${top_heading:-none}" >&2
   exit 2
 fi
+# The GitHub Release title comes from the summary line, and every release needs an upgrade note.
+missing="$(awk '
+  /^## / { n++; next }
+  n == 1 && !seen && NF { seen = 1; summary = $0 !~ /^([-*] |#)/ }
+  n == 1 && /^### Upgrade$/ { upgrade = 1 }
+  END {
+    if (!summary) m = "a summary line before the bullets"
+    if (!upgrade) m = (m ? m " and " : "") "a ### Upgrade section"
+    print m
+  }' CHANGELOG.md)"
+if [[ -n "$missing" ]]; then
+  echo "CHANGELOG.md ## $version needs $missing." >&2
+  exit 2
+fi
 
 # Version strings first: a missed one fails in seconds, not after make check.
 uv run pytest -q kebivo/tests/test_mcp_registry_metadata.py
@@ -52,7 +66,7 @@ make check
 make audit
 revision="$(git rev-parse HEAD)"
 created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-docker build --build-arg "KEBIVO_VERSION=$version" \
+docker build --pull --build-arg "KEBIVO_VERSION=$version" \
   --build-arg "KEBIVO_REVISION=$revision" \
   --build-arg "KEBIVO_CREATED=$created" \
   -t "kebivo:$version" -t kebivo:local .

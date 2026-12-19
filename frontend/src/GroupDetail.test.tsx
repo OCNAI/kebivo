@@ -134,7 +134,7 @@ describe("group detail safety and sections", () => {
     }) as typeof fetch;
     const render = async () => { await act(async () => { root.render(<GroupDetail groupId="g1" navigate={() => {}} />); await new Promise((resolve) => setTimeout(resolve, 0)); }); };
     await render();
-    expect([...container.querySelectorAll("#event-e1 dt")].map((dt) => dt.textContent).slice(0, 4)).toEqual(["Question", "Previous answer", "Context", "Reported via"]);
+    expect([...container.querySelectorAll("#event-e1 dt")].map((dt) => dt.textContent).slice(0, 4)).toEqual(["Question", "Bot said", "Context", "Reported via"]);
     const button = [...container.querySelectorAll("button")].find((item) => item.textContent === "Show full answer")!;
     expect(container.textContent).toContain("Show full context");
     const text = document.getElementById(button.getAttribute("aria-controls")!)!;

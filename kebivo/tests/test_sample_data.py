@@ -76,6 +76,8 @@ TRACKED = {
 
 
 def test_sample_api_totals_status_conflicts_and_complete_removal(tmp_path: Path) -> None:
+    # The inbox list searches the bm25 table, which a migration (not the metadata) creates.
+    command.upgrade(_alembic_config(tmp_path / "sample.db"), "head")
     client, app = make_client(tmp_path / "sample.db")
     headers = write_headers(client)
     assert client.get(PATH).json() == {
@@ -91,7 +93,7 @@ def test_sample_api_totals_status_conflicts_and_complete_removal(tmp_path: Path)
     loaded = client.post(PATH, headers=headers)
     assert loaded.status_code == 201, loaded.text
     totals = loaded.json()
-    assert totals == {"projects": 3, "groups": 14, "events": 43, "deliveries": 9}
+    assert totals == {"projects": 3, "groups": 16, "events": 47, "deliveries": 9}
     assert client.post(PATH, headers=headers).status_code == 409
     state = client.get(PATH).json()
     assert state == {"present": True, "has_real_events": False, "has_real_projects": True}
@@ -351,6 +353,47 @@ def test_sample_destination_never_sends_even_after_edit_and_retry(tmp_path: Path
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_sample_inbox_shows_bot_answer_and_reworded_return(tmp_path: Path) -> None:
+    # Both states come from the real read paths: the answer excerpt query and the
+    # bm25 search table, which a migration (not the model metadata) creates.
+    command.upgrade(_alembic_config(tmp_path / "sample.db"), "head")
+    client, _ = make_client(tmp_path / "sample.db")
+    assert client.post(PATH, headers=write_headers(client)).status_code == 201
+    groups = {
+        item["representative"]["question_excerpt"]: item
+        for item in client.get("/api/v1/admin/groups?limit=100").json()["items"]
+    }
+    rated = groups["Can I return sale items?"]
+    assert rated["latest_answer_excerpt"] == "Yes, all items can be returned within 30 days."
+    assert [tag["slug"] for tag in rated["tags"]] == ["thumbs-down"]
+    assert [question for question, item in groups.items() if item["latest_answer_excerpt"]] == [
+        "Can I return sale items?"
+    ]
+    resolved = groups["Can I change my delivery address after ordering?"]
+    assert resolved["status"] == "resolved"
+    reworded = client.get(
+        f"/api/v1/admin/groups/{resolved['id']}/similar", params={"since_resolved": "true"}
+    ).json()["items"]
+    assert [(item["question_excerpt"], item["status"]) for item in reworded] == [
+        ("How do I update the address on an order I already placed?", "open")
+    ]
+    back = client.get(
+        f"/api/v1/admin/groups/{reworded[0]['group_id']}/similar",
+        params={"since_resolved": "true"},
+    ).json()["items"]
+    assert [item["group_id"] for item in back] == [resolved["id"]]
+    # The inbox row carries the same count, so it doesn't say "no exact repeats" above it.
+    assert resolved["similar_since_resolved"] == 1
+    assert groups["Where is the OpenAPI schema published?"]["similar_since_resolved"] == 0
+    assert "similar_since_resolved" not in groups["Can I return sale items?"]
+    # The thumbs-down group says what to check before fixing the answer.
+    notes = client.get(f"/api/v1/admin/groups/{rated['id']}").json()["notes"]
+    assert [note["body"] for note in notes] == [
+        "Customers gave this answer a thumbs-down. Check whether sale items are final sale, "
+        "then fix the bot's answer."
+    ]
 
 
 def test_sample_rows_work_with_retention_and_group_check(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 [project]
 name = "kebivo"
-version = "0.6.1"
+version = "0.6.2"
 description = "Kebivo self-hosted knowledge feedback router"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -26,6 +26,7 @@ dev = [
   "kebivo-client",
   "mypy==1.20.2",
   "pytest==9.2.0",
+  "pytest-xdist==3.9.0",
   "ruff==0.17.6",
 ]
 

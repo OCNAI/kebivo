@@ -5,6 +5,7 @@ Restore must run in a one-off container after the application container is stopp
 """
 
 import argparse
+import errno
 import os
 import shutil
 import sqlite3
@@ -94,7 +95,13 @@ def main() -> None:
             restore(database)
     except (OSError, sqlite3.Error, RuntimeError) as exc:
         print(f"SQLite {args.action} failed: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        full = isinstance(exc, OSError) and exc.errno == errno.ENOSPC
+        if isinstance(exc, sqlite3.Error):
+            code = getattr(exc, "sqlite_errorcode", None)
+            full = (code is not None and code & 0xFF == sqlite3.SQLITE_FULL) or str(
+                exc
+            ).lower() == "database or disk is full"
+        raise SystemExit(errno.ENOSPC if full else 1) from exc
 
 
 if __name__ == "__main__":

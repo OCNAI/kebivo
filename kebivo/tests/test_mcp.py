@@ -38,6 +38,7 @@ from kebivo.models import (
     now_utc,
 )
 from kebivo.settings import Settings, SettingsError
+from kebivo.tests.test_group_follow_up import QUESTION, _group, _resolve, assert_real_report
 from kebivo.tests.test_projects import make_client
 from kebivo.tests.test_tokens import create_project, issue_token
 from kebivo.tokens import CORRECTION_SCOPE, GAP_SCOPE, INVALID_TOKEN_MESSAGE, MISSING_TOKEN_MESSAGE
@@ -118,6 +119,11 @@ async def _exercise(
                     and invalid.structured_content["error"]["code"] == "validation_error"
                 )
                 assert invalid.structured_content["error"]["fields"][0]["field"] == "question"
+                missing = await session.call_tool("report_knowledge_gap", {"tags": ["IT"]})
+                assert missing.is_error
+                assert missing.structured_content["error"]["fields"] == [
+                    {"field": "question", "code": "missing", "message": "question is required"}
+                ]
                 unknown = await session.call_tool(
                     "report_knowledge_gap", {"question": "x", "metadata": {"a": 1}}
                 )
@@ -358,6 +364,31 @@ def test_rest_mcp_shared_idempotency(running: tuple[str, Any, dict[str, Any], st
     assert result.structured_content["event_id"] == rest.json()["event_id"]
     assert result.structured_content["replayed"] is True
     assert _counts(app)[:4] == (1, 1, 1, 1)
+
+
+def test_mcp_client_test_tag_is_ignored(
+    running: tuple[str, Any, dict[str, Any], str, str],
+) -> None:
+    url, app, project, _, both = running
+    admin, _ = make_client(Path(app.state.settings.database_path))
+    group_id = _group(admin, project["id"], both)
+    _resolve(admin, group_id)
+
+    async def report() -> Any:
+        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {both}"}) as http:
+            async with streamable_http_client(
+                url + "/mcp", http_client=http, terminate_on_close=False
+            ) as streams:
+                async with ClientSession(*streams[:2]) as session:
+                    await session.discover()
+                    return await session.call_tool(
+                        GAP, {"question": QUESTION["question"], "tags": ["kebivo-test", "shipping"]}
+                    )
+
+    result = asyncio.run(report())
+    assert_real_report(app, result.structured_content["event_id"], ["shipping"])
+    assert admin.get(f"/api/v1/admin/groups/{group_id}").json()["status"] == "open"
+    admin.app.state.engine.dispose()  # type: ignore[attr-defined]
 
 
 def test_rest_and_mcp_store_equivalent_fields(

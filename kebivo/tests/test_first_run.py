@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from starlette.requests import Request
 
+from kebivo import first_run
 from kebivo.app import create_app
 from kebivo.auth import create_admin, origin_allowed
 from kebivo.first_run import generate
@@ -191,6 +192,26 @@ def test_generated_keys_are_atomic_and_visible_to_new_process(
     assert "private-invalid-value" not in str(error.value)
     assert configured.secret_key not in caplog.text
     assert configured.encryption_key not in caplog.text
+
+
+def test_concurrent_key_install_after_first_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "secrets.env"
+    content = f"SECRET_KEY={'a' * 64}\nENCRYPTION_KEY={'b' * 64}\n"
+
+    def install_keys(_database: Path) -> bool:
+        path.write_text(content)
+        return True
+
+    monkeypatch.setattr(first_run, "database_is_fresh", install_keys)
+    first_run.generate(
+        {
+            "KEBIVO_SECRETS_FILE": str(path),
+            "DATABASE_URL": f"sqlite:///{tmp_path / 'db.sqlite3'}",
+        }
+    )
+    assert path.read_text() == content
 
 
 def test_existing_database_never_gets_new_keys(tmp_path: Path) -> None:

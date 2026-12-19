@@ -17,6 +17,7 @@ from sqlalchemy import (
     bindparam,
     case,
     distinct,
+    exists,
     func,
     literal,
     or_,
@@ -24,11 +25,12 @@ from sqlalchemy import (
     text,
     union_all,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from kebivo.admin_feedback import _iso_utc, _project, serialize_event_detail
 from kebivo.auth import AdminAuth
+from kebivo.dedup.semantic import returned_since_resolved
 from kebivo.errors import error_response
 from kebivo.feedback.tags import normalize_tag_v1
 from kebivo.models import (
@@ -272,6 +274,52 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
         else None,
         "received_at": _iso_utc(event.created_at),
     }
+
+
+# Each word search costs tens of ms on a large project, so the inbox list runs at most this
+# many per page, on its first resolved rows that have anything to search. The rest omit the
+# count and read as they did before it existed. Each search takes the top hits from the whole
+# index and narrows them afterwards.
+LIST_SEARCHED_ROWS = 10
+LIST_SEARCH_HITS = 1000
+
+
+def _similar_since_resolved(
+    db: Session, resolved: list[tuple[FeedbackGroup, FeedbackEvent]]
+) -> dict[str, int]:
+    """How many open questions since each resolve may be the same one reworded: the count
+    behind the group page's list. One statement finds the groups that have any open group
+    first seen after their resolve; the others count 0 without a search. Rows past the first
+    ``LIST_SEARCHED_ROWS`` searches are left out."""
+    if not resolved:
+        return {}
+    later = aliased(FeedbackGroup)
+    searchable = set(
+        db.scalars(
+            select(FeedbackGroup.id).where(
+                FeedbackGroup.id.in_([group.id for group, _ in resolved]),
+                exists().where(
+                    later.project_id == FeedbackGroup.project_id,
+                    later.event_type == FeedbackGroup.event_type,
+                    later.status == "open",
+                    later.first_seen_at
+                    > func.coalesce(FeedbackGroup.resolved_at, FeedbackGroup.status_changed_at),
+                ),
+            )
+        )
+    )
+    counts: dict[str, int] = {}
+    searches = 0
+    for group, event in resolved:
+        if group.id not in searchable:
+            counts[group.id] = 0
+        elif searches < LIST_SEARCHED_ROWS:
+            searches += 1
+            found = returned_since_resolved(
+                db, group, event.question, unscoped_hits=LIST_SEARCH_HITS
+            )
+            counts[group.id] = len(found)
+    return counts
 
 
 def _reports_since_resolved(
@@ -593,6 +641,11 @@ def install_admin_group_routes(app: Any) -> None:
         )
         for group_id, count in since_resolved.items():
             follow[group_id]["reports_since_resolved"] = count
+        similar = _similar_since_resolved(
+            db, [(group, event) for group, _, event in page if group.status == "resolved"]
+        )
+        for group_id, count in similar.items():
+            follow[group_id]["similar_since_resolved"] = count
         next_cursor = None
         if len(rows) > limit:
             last = page[-1][0]

@@ -18,10 +18,12 @@ from kebivo.auth import AdminAuth
 from kebivo.dedup.embeddings import normalize
 from kebivo.dedup.normalize import question_hash
 from kebivo.dedup.semantic import (
+    SIMILAR_RELATIVE_FLOOR,
     SYSTEM_PROMPT,
     candidates,
     embedding_candidates,
     prompt,
+    returned_since_resolved,
     score_embeddings,
 )
 from kebivo.errors import error_response
@@ -36,9 +38,6 @@ from kebivo.models import (
 )
 from kebivo.projects import EMBEDDING_MAX_SCAN_DEFAULT, EMBEDDING_SIMILARITY_DEFAULT
 from kebivo.security.secretbox import SecretBox, SecretError
-
-# "Find similar groups" keeps rows scoring at least this share of the best row.
-SIMILAR_RELATIVE_FLOOR = 0.25
 
 
 class PreviewBody(BaseModel):
@@ -97,9 +96,7 @@ def install_dedup_routes(app: Any) -> None:
         if not since_resolved:
             found = search(10)
         elif group.status == "resolved":
-            found = search(
-                3, status="open", first_seen_after=group.resolved_at or group.status_changed_at
-            )
+            found = returned_since_resolved(db, group, representative.question)
         elif group.status == "open":
             found = search(3, status="resolved", resolved_before=group.first_seen_at)
         else:
