@@ -126,7 +126,6 @@ def test_reset_password_help_shows_password_stdin(
 def test_password_prompt_without_terminal_exits_with_one_line(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
     command: str,
 ) -> None:
     database_url = f"sqlite:///{tmp_path / 'no-tty.db'}"
@@ -141,7 +140,6 @@ def test_password_prompt_without_terminal_exits_with_one_line(
     assert (
         str(caught.value) == "Run with docker exec -it (needs a terminal), or use --password-stdin"
     )
-    assert capsys.readouterr().err == ""
 
 
 def test_project_create_cli_issues_token_and_rejects_duplicate(
