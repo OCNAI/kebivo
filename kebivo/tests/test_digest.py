@@ -213,6 +213,51 @@ def test_import_reopen_does_not_send_digest_for_previously_routed_group(tmp_path
     assert world.digests() == []
 
 
+def test_imported_resolution_is_not_counted_when_a_real_report_reopens(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    question = "Where is the refund form?"
+    slot = world.slot.replace(tzinfo=UTC)
+    line = {
+        "question": question,
+        "occurred_at": (slot - timedelta(days=2)).isoformat(),
+        "group": {"id": "source-group", "status": "resolved"},
+    }
+    with world.factory() as db:
+        summary = run_import(db, project, [json.dumps(line).encode()], None, dry_run=False)
+    assert summary.new_groups == 1
+    with world.factory() as db:
+        group = db.scalars(select(FeedbackGroup)).one()
+        assert group.status == "resolved"
+        event = FeedbackEvent(
+            project_id=project,
+            submitted_via="rest",
+            event_type="knowledge_gap",
+            question=question,
+            normalized_question_hash=normalized_question_hash(project, "knowledge_gap", question),
+            created_at=slot - timedelta(days=1),
+        )
+        db.add(event)
+        db.flush()
+        associate(db, event, group, "exact")
+        db.flush()
+        reopen = db.scalars(
+            select(FeedbackGroupHistory).where(
+                FeedbackGroupHistory.action == "status_changed",
+                FeedbackGroupHistory.from_status == "resolved",
+            )
+        ).one()
+        reopen.created_at = event.created_at  # The live reopen happens inside the period.
+        db.add(ProcessingJob(event_id=event.id))
+        db.commit()
+    world.route_all()
+
+    with world.factory() as db:
+        counts = digest._summary(db, world.destination.id, project, slot - timedelta(days=7), slot)
+
+    assert (counts["resolved"], counts["reopened"]) == (0, 1)
+
+
 def test_digest_lists_top_open_groups_and_status_counts(tmp_path: Path) -> None:
     world = World(tmp_path / "digest.db")
     project = world.project("Bot")

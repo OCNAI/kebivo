@@ -26,7 +26,6 @@ from kebivo.models import (
     Tag,
     now_utc,
 )
-from kebivo.tokens import _corrections_enabled
 
 # Fields of a Kebivo export line that describe the source instance, not the report.
 EXPORT_ONLY = {"id", "project_id", "submitted_via", "processing_status", "updated_at", "deliveries"}
@@ -109,8 +108,6 @@ def _parse(line_number: int, raw: bytes, project: Project, now: datetime) -> _Re
     data.setdefault("event_type", "knowledge_gap")
     event_type = data["event_type"]
     if event_type == "knowledge_correction":
-        if not _corrections_enabled(project):
-            raise ValueError("corrections are disabled for this project")
         model: type[FeedbackBase] = CorrectionSubmission
     elif event_type == "knowledge_gap":
         model = _ImportedGap
@@ -214,8 +211,10 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
         exact[key].existing = loaded[group_id]
     ordered = sorted(groups, key=lambda g: (-len(g.reports), g.reports[0].occurred_at))
     summary.reports = sum(len(group.reports) for group in ordered)
-    summary.groups = len(ordered)
     summary.new_groups = sum(1 for group in ordered if group.existing is None)
+    summary.groups = summary.new_groups + len(
+        {group.existing.id for group in ordered if group.existing is not None}
+    )
     summary.top = [
         (len(group.reports), group.reports[0].submission.question)
         for group in ordered[:10]
@@ -235,7 +234,7 @@ def _tags(db: Session, project: Project, groups: list[_Group]) -> tuple[dict[str
             rows[slug] = Tag(project_id=project.id, name=display_tag_v1(name), slug=slug)
             db.add(rows[slug])
     db.flush()
-    return rows, [tag for tag in rows.values() if tag.is_default]
+    return rows, [tag for tag in rows.values() if tag.is_default and tag.slug != TEST_EVENT_TAG]
 
 
 def _history(
@@ -243,11 +242,12 @@ def _history(
     action: str,
     when: datetime,
     *,
-    details: str = "{}",
+    details: str = '{"source":"import"}',
     from_status: str | None = None,
     to_status: str | None = None,
 ) -> dict[str, Any]:
     # Every row has the same keys: an executemany compiles its columns from the first row.
+    # Every row is marked as imported so the weekly digest never counts it.
     return {
         "id": str(uuid4()),
         "group_id": group_id,
@@ -360,7 +360,6 @@ def _write(db: Session, project: Project, groups: list[_Group], summary: ImportS
                         group_id,
                         "status_changed",
                         when,
-                        details='{"source":"import"}',
                         from_status="resolved",
                         to_status="open",
                     )

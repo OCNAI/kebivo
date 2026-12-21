@@ -26,6 +26,7 @@ from kebivo.models import (
     FeedbackGroupMember,
     ProcessingJob,
     RoutingMatch,
+    Tag,
 )
 from kebivo.tests.test_db import _alembic_config
 from kebivo.tests.test_feedback_submission import post
@@ -123,6 +124,13 @@ def test_export_then_import_reproduces_groups_counts_and_dates(tmp_path: Path) -
             .where(FeedbackEvent.question == "Do you ship to Norway?")
         )
     assert norway is not None
+    merged_preview = _import(
+        app,
+        source["id"],
+        _lines({"question": "Hi?"}, {"question": "Where is my refund?"}),
+        dry_run=True,
+    )
+    assert (merged_preview.reports, merged_preview.groups, merged_preview.new_groups) == (2, 1, 0)
     _resolve(client, norway)
     export = client.get(f"/api/v1/admin/projects/{source['id']}/export")
     assert export.status_code == 200
@@ -272,7 +280,12 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_invalid_lines_are_reported_and_valid_lines_kept(tmp_path: Path) -> None:
-    _, app, _, _ = setup(tmp_path)
+    _, app, project, _ = setup(tmp_path)
+    with app.state.session_factory() as db:
+        db.add(
+            Tag(project_id=project["id"], name="kebivo-test", slug="kebivo-test", is_default=True)
+        )
+        db.commit()
     tomorrow = (NOW + timedelta(days=1)).isoformat()
     lines = [
         b'{"question": "Fine", "tags": ["kebivo-test", "web"]}',
@@ -304,15 +317,21 @@ def test_invalid_lines_are_reported_and_valid_lines_kept(tmp_path: Path) -> None
         _import(app, "missing", lines)
 
 
-def test_corrections_need_the_project_setting(tmp_path: Path) -> None:
+def test_historical_corrections_import_when_live_intake_is_disabled(tmp_path: Path) -> None:
     client, app, _, _ = setup(tmp_path)
     create_project(client, "closed")
     line = b'{"question": "Fix", "event_type": "knowledge_correction", "correction": "Do X"}'
 
     summary = _import(app, "closed", [line])
 
-    assert summary.reports == 0
-    assert summary.invalid == [(1, "corrections are disabled for this project")]
+    assert (summary.reports, summary.invalid) == (1, [])
+    with app.state.session_factory() as db:
+        event = db.scalars(select(FeedbackEvent)).one()
+        assert (event.event_type, event.correction, event.submitted_via) == (
+            "knowledge_correction",
+            "Do X",
+            "import",
+        )
 
 
 def test_cli_import_prints_top_questions_and_dry_run(

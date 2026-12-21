@@ -37,7 +37,7 @@ JSON Lines: one JSON object per line, UTF-8. Blank lines are skipped.
 | `occurred_at` | No | When it happened, ISO 8601. A time without a zone is read as UTC. Defaults to now. A future time is invalid. |
 | `previous_answer` | No | What your bot answered. The inbox shows it as "Bot said: …". |
 | `tags` | No | Up to 20 tags, as in a REST report. |
-| `event_type` | No | `knowledge_gap` (default) or `knowledge_correction`. A correction also needs `correction` and only works when the project accepts corrections. |
+| `event_type` | No | `knowledge_gap` (default) or `knowledge_correction`. A correction also needs `correction`; historical corrections can be imported even when live correction intake is disabled. |
 | `conversation_id`, `source_reference` | No | As in a REST report. |
 
 The other REST report fields (`context`, `agent_id`, `source_event_id`, `user_reference`, `metadata`) are also accepted, with the same limits as in the [REST API](rest-api.md). Any other field makes the line invalid, so a misspelled field name doesn't go unnoticed.
