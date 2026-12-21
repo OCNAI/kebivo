@@ -14,7 +14,7 @@ from email.policy import SMTP
 from typing import Any
 from urllib.parse import quote
 
-from kebivo.destinations.payload import digest_lines
+from kebivo.destinations.payload import digest_lines, digest_silence
 from kebivo.destinations.validation import ConfigError, validate_config
 from kebivo.security.outbound import allowed_address
 
@@ -64,19 +64,25 @@ def _digest_mail(message: dict[str, Any], config: dict[str, Any]) -> EmailMessag
     project = str(message["project"]["name"])
     delivery_id = str(message["delivery_id"])
     heading, lines = digest_lines(message)
+    silence = digest_silence(message)
     mail = EmailMessage(policy=SMTP)
     mail["From"] = config["from"]
     mail["To"] = ", ".join(config["to"])
     subject = f"[Weekly digest] {_header(project)} — {message['open_group_count']} open groups"
+    if silence:
+        since = str(message["no_reports_since"])[:10]
+        subject = f"[Weekly digest] {_header(project)} — no reports since {since}"
     mail["Subject"] = f"[TEST] {subject}" if message.get("test") is True else subject
     mail["Message-ID"] = f"<{delivery_id}@feedback.local>"
     mail["X-Feedback-Delivery-Id"] = delivery_id
     body = [f"Kebivo weekly digest: {project}", heading, ""]
+    if silence:
+        body.extend([silence, ""])
     for item, line in zip(message["top_groups"], lines, strict=True):
         body.append(line)
         if item.get("url"):
             body.append(f"  {item['url']}")
-    if not lines:
+    if not lines and not silence:
         body.append("No open groups had new occurrences.")
     mail.set_content("\n".join(body) + "\n")
     mail.add_alternative(

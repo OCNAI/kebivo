@@ -76,3 +76,15 @@ def digest_lines(message: dict[str, Any]) -> tuple[str, list[str]]:
         for item in message["top_groups"]
     ]
     return heading, lines
+
+
+def digest_silence(message: dict[str, Any]) -> str | None:
+    """The line for a project that sent no reports in the period, shared by Slack and email."""
+    since = message.get("no_reports_since")
+    if not since:
+        return None
+    return (
+        f"No reports from {message['project']['name']} since {since[:10]}."
+        " If your app should have sent some, check that it still reaches Kebivo"
+        " with a valid project token."
+    )

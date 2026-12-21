@@ -3,6 +3,11 @@
 ## Unreleased
 
 - The 0.6.2 MCP `submit_feedback` tool also passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
+- The weekly digest now says "No reports from <project> since <date>" when a project that sent reports routed to the destination in the 28 days before the period sent none in it. A revoked token, a changed Kebivo URL or a deploy that dropped the reporting call used to look like a quiet week, which sends nothing. Test events don't count as reports. After 28 days without reports the line stops. Email uses the subject `[Weekly digest] <project> — no reports since <date>` for these digests. The webhook digest payload is now `schema_version` `1.1` with a `no_reports_since` field (a time, or `null`). See [weekly digest](docs/destinations.md#weekly-digest).
+
+### Upgrade
+
+- **Strict weekly digest receivers:** a receiver that validates digest webhooks against a saved copy of the 1.0 [digest payload schema](docs/webhook-digest-payload.schema.json) (`"const": "1.0"`, no extra fields) rejects 1.1 digests, which then retry and fail. Before upgrading, switch to the new schema, which accepts both versions, or allow `"1.1"` and the optional `no_reports_since` field. Event payloads are unchanged.
 
 ## 0.6.2 — 2026-12-19
 
