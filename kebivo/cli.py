@@ -6,7 +6,7 @@ import re
 import sys
 from getpass import getpass
 
-from sqlalchemy import select
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -14,8 +14,16 @@ from kebivo import version
 from kebivo.auth import create_admin
 from kebivo.db import make_engine
 from kebivo.feedback.groups import check_integrity
-from kebivo.models import AdminUser, AuditEvent, Destination, LlmProviderConfig, Project
+from kebivo.models import (
+    AdminUser,
+    AuditEvent,
+    Destination,
+    LlmProviderConfig,
+    Project,
+    now_utc,
+)
 from kebivo.projects import ProjectCreate
+from kebivo.retention import cutoffs as retention_cutoffs
 from kebivo.retention import preview as retention_preview
 from kebivo.retention import run as retention_run
 from kebivo.security.secretbox import SecretBox, SecretError
@@ -41,6 +49,56 @@ def _password_pair(from_stdin: bool, *, confirm_stdin: bool) -> str:
 
 
 PASSWORD_STDIN_HELP = "read one password line"
+INVALID_SHOWN = 20
+
+
+def _import(engine: Engine, configured: Settings, project: str, path: str, dry_run: bool) -> None:
+    from kebivo.importer import ImportFailed, run_import
+
+    cutoff = retention_cutoffs(configured, now_utc())["feedback"]
+    try:
+        stream = sys.stdin.buffer if path == "-" else open(path, "rb")  # noqa: SIM115
+    except OSError as exc:
+        raise SystemExit(f"Cannot read {path}: {exc.strerror}") from None
+    try:
+        with Session(engine) as db:
+            summary = run_import(db, project, stream, cutoff, dry_run=dry_run)
+    except ImportFailed as exc:
+        raise SystemExit(str(exc)) from None
+    finally:
+        if stream is not sys.stdin.buffer:
+            stream.close()
+    for line, message in summary.invalid[:INVALID_SHOWN]:
+        print(f"line {line}: {message}", file=sys.stderr)
+    if len(summary.invalid) > INVALID_SHOWN:
+        print(f"... and {len(summary.invalid) - INVALID_SHOWN} more invalid lines", file=sys.stderr)
+    existing = summary.groups - summary.new_groups
+    verb = "Would import" if dry_run else "Imported"
+    print(
+        f"{verb} {summary.reports} reports → {summary.groups} groups "
+        f"({summary.new_groups} new, {existing} existing)."
+    )
+    if summary.reopened:
+        print(f"{summary.reopened} resolved groups came back and were reopened.")
+    if summary.skipped_retention:
+        assert summary.retention_cutoff is not None
+        print(
+            f"Skipped {summary.skipped_retention} reports older than the retention cutoff "
+            f"({summary.retention_cutoff:%Y-%m-%d})."
+        )
+    if summary.invalid:
+        print(f"Skipped {len(summary.invalid)} invalid lines (listed above).")
+    if summary.top:
+        print("Top repeated questions:")
+        for count, question in summary.top:
+            text = " ".join(question.split())
+            print(f"{count:>6}  {text[:117] + '...' if len(text) > 120 else text}")
+    elif summary.reports:
+        print("No question repeats in this file.")
+    if dry_run:
+        print("Dry run: nothing was written.")
+    elif not summary.reports:
+        raise SystemExit(1)
 
 
 def main() -> None:
@@ -67,6 +125,14 @@ def main() -> None:
     retention_mode = retention.add_mutually_exclusive_group(required=True)
     retention_mode.add_argument("--dry-run", action="store_true")
     retention_mode.add_argument("--run", action="store_true")
+    importing = commands.add_parser(
+        "import", help="load existing reports from a JSON Lines file without notifying anyone"
+    )
+    importing.add_argument("--project", required=True, help="project id or slug")
+    importing.add_argument(
+        "--dry-run", action="store_true", help="show what would be imported and write nothing"
+    )
+    importing.add_argument("file", help="JSON Lines file, or - for standard input")
     evaluation = commands.add_parser(
         "dedup-eval", help="score labelled dedup pairs against a project embedding provider"
     )
@@ -88,6 +154,9 @@ def main() -> None:
     )
     engine = make_engine(database_url)
     try:
+        if args.command == "import":
+            _import(engine, configured, args.project, args.file, args.dry_run)
+            return
         if args.command == "dedup-eval":
             from kebivo.dedup.evaluation import evaluate_project
 

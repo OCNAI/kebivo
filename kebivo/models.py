@@ -633,7 +633,9 @@ class FeedbackEvent(Base):
         DateTime(timezone=True), default=now_utc, onupdate=now_utc
     )
     __table_args__ = (
-        CheckConstraint("submitted_via IN ('rest','mcp')", name="ck_feedback_events_submitted_via"),
+        CheckConstraint(
+            "submitted_via IN ('rest','mcp','import')", name="ck_feedback_events_submitted_via"
+        ),
         CheckConstraint(
             "event_type IN ('knowledge_gap','knowledge_correction')", name="ck_feedback_events_type"
         ),
@@ -785,6 +787,7 @@ class FeedbackGroupMember(Base):
             name="ck_feedback_group_members_method",
         ),
         Index("ix_feedback_group_members_group_event", "group_id", "event_id"),
+        Index("ix_feedback_group_members_group_added", "group_id", "added_at", "event_id"),
     )
 
 

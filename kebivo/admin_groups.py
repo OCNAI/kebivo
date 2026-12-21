@@ -174,31 +174,30 @@ def _delivery_summaries(db: Session, ids: list[str]) -> dict[str, dict[str, int]
 def _latest_answers(db: Session, ids: list[str]) -> dict[str, str]:
     """Excerpt of the newest bot answer (``previous_answer``) reported in each group.
 
-    One windowed statement per page; only the first 281 characters leave SQLite.
+    One ``LIMIT 1`` lookup per group on the page, served by the members' (group, added_at)
+    index; only the first 281 characters leave SQLite.
     """
     if not ids:
         return {}
-    ranked = (
-        select(
-            FeedbackGroupMember.group_id,
-            func.substr(FeedbackEvent.previous_answer, 1, 281).label("answer"),
-            func.row_number()
-            .over(
-                partition_by=FeedbackGroupMember.group_id,
-                order_by=(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc()),
-            )
-            .label("rank"),
-        )
-        .join(FeedbackEvent, FeedbackEvent.id == FeedbackGroupMember.event_id)
+    newest = (
+        select(func.substr(FeedbackEvent.previous_answer, 1, 281))
+        .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
         .where(
-            FeedbackGroupMember.group_id.in_(ids),
+            FeedbackGroupMember.group_id == FeedbackGroup.id,
             FeedbackEvent.previous_answer.is_not(None),
             FeedbackEvent.previous_answer != "",
         )
-        .subquery()
+        .order_by(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc())
+        .limit(1)
+        .correlate(FeedbackGroup)
+        .scalar_subquery()
     )
-    rows = db.execute(select(ranked.c.group_id, ranked.c.answer).where(ranked.c.rank == 1))
-    return {cast(str, group_id): _excerpt(cast(str, answer)) for group_id, answer in rows}
+    rows = db.execute(select(FeedbackGroup.id, newest).where(FeedbackGroup.id.in_(ids)))
+    return {
+        cast(str, group_id): _excerpt(cast(str, answer))
+        for group_id, answer in rows
+        if answer is not None
+    }
 
 
 def _row(

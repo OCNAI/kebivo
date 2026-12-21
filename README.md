@@ -62,6 +62,7 @@ When your chatbot cannot answer, you may never see the question. The same questi
 - Each project shows when its last real report arrived (test events don't count). A resolved group says whether the project kept reporting since, so you can tell a fix that held from a bot that stopped reporting. Tokens show a warning in their last 7 days.
 - Any webhook, Slack or email destination can send a weekly digest instead of separate messages: the top five open groups, how many were resolved and reopened, and when a project that was reporting has gone quiet. A week with nothing to report sends nothing.
 - A separate read-only `gaps:read` token can list open gaps over REST (`GET /api/v1/groups`) or the MCP tool `list_open_gaps`. It returns only the question, count, dates, tags and status.
+- Import the misses already in your logs with `python -m kebivo.cli import`. Each report keeps its real date and nobody gets an alert. `--dry-run` lists your most repeated questions before anything is written. See [import](docs/import.md).
 - Run one container with one SQLite file. Startup migrations, online backup and checked restore, retention (on by default), JSON Lines export, and health checks are included.
 
 ## Screenshots
@@ -229,7 +230,7 @@ Framework tutorials are in the [website Guides](https://kebivo.com/guides/). Run
 | [Routing](docs/routing.md) and [destinations](docs/destinations.md) | Rules, fallback, webhooks, signatures, SMTP |
 | [Deduplication](docs/deduplication.md) and [LLM providers](docs/llm-providers.md) | Exact grouping, LLM judge and embeddings, providers, privacy |
 | [Feedback management](docs/feedback-management.md) | Groups, search syntax, statuses, merge, split, deletion |
-| [Retention](docs/retention.md) and [export](docs/export.md) | Automatic deletion, JSON Lines export |
+| [Retention](docs/retention.md), [export](docs/export.md) and [import](docs/import.md) | Automatic deletion, JSON Lines export, importing existing reports |
 | [Releasing](docs/releasing.md) | Versioning, image labels, release and upgrade checks |
 | [Third-party licenses](docs/licenses.md) | Inventory of shipped dependencies |
 | [Changelog](CHANGELOG.md) | User-visible changes per version |

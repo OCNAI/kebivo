@@ -35,6 +35,7 @@ Use these pages for setup, integration and operations. Tutorials and framework g
 ## Data and releases
 
 - [Retention](retention.md) and [Export](export.md): data retention rules and JSON Lines export.
+- [Import](import.md): load the misses already in your logs, with their real dates and no alerts.
 - [What's new](https://github.com/OCNAI/kebivo/blob/main/CHANGELOG.md): the changes in each release.
 - [Releasing](releasing.md) and [Licenses](licenses.md): the release process and third-party licenses.
 

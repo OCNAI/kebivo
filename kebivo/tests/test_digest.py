@@ -19,6 +19,8 @@ from kebivo.destinations import routes as destination_routes
 from kebivo.destinations.base import REGISTRY, DeliveryResult
 from kebivo.destinations.smtp import _mail
 from kebivo.feedback.groups import associate, create_initial_group
+from kebivo.feedback.service import normalized_question_hash
+from kebivo.importer import run_import
 from kebivo.models import (
     Base,
     Delivery,
@@ -188,6 +190,90 @@ def test_routing_queues_for_digest_without_event_delivery(tmp_path: Path) -> Non
         assert db.scalars(select(Delivery)).all() == []
         outcomes = db.scalars(select(RoutingMatch.outcome)).all()
     assert outcomes == ["digest_queued", "digest_queued"]
+
+
+def test_import_reopen_does_not_send_digest_for_previously_routed_group(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    question = "Where is the refund form?"
+    group_id = world.group(project, question, 1, timedelta(days=30))
+    world.route_all()
+    resolved = world.slot.replace(tzinfo=UTC) - timedelta(days=20)
+    with world.factory() as db:
+        event = db.scalars(select(FeedbackEvent)).one()
+        event.normalized_question_hash = normalized_question_hash(
+            project, "knowledge_gap", question
+        )
+        group = db.get(FeedbackGroup, group_id)
+        assert group is not None
+        group.status = "resolved"
+        group.resolved_at = group.status_changed_at = resolved
+        db.commit()
+    recent = (world.slot.replace(tzinfo=UTC) - timedelta(days=1)).isoformat()
+    with world.factory() as db:
+        summary = run_import(
+            db,
+            project,
+            [json.dumps({"question": question, "occurred_at": recent}).encode()],
+            None,
+            dry_run=False,
+        )
+    assert summary.reopened == 1
+    # The only real report is 30 days old, so the digest says the project stopped
+    # reporting; the imported reopen is neither listed nor counted.
+    message = _queue_one(world)
+    assert message is not None
+    assert (
+        message["no_reports_since"]
+        == (world.slot - timedelta(days=30)).replace(tzinfo=UTC).isoformat()
+    )
+    assert (message["top_groups"], message["open_group_count"]) == ([], 0)
+    assert (message["resolved_count"], message["reopened_count"]) == (0, 0)
+
+
+def test_imported_resolution_is_not_counted_when_a_real_report_reopens(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    question = "Where is the refund form?"
+    slot = world.slot.replace(tzinfo=UTC)
+    line = {
+        "question": question,
+        "occurred_at": (slot - timedelta(days=2)).isoformat(),
+        "group": {"id": "source-group", "status": "resolved"},
+    }
+    with world.factory() as db:
+        summary = run_import(db, project, [json.dumps(line).encode()], None, dry_run=False)
+    assert summary.new_groups == 1
+    with world.factory() as db:
+        group = db.scalars(select(FeedbackGroup)).one()
+        assert group.status == "resolved"
+        event = FeedbackEvent(
+            project_id=project,
+            submitted_via="rest",
+            event_type="knowledge_gap",
+            question=question,
+            normalized_question_hash=normalized_question_hash(project, "knowledge_gap", question),
+            created_at=slot - timedelta(days=1),
+        )
+        db.add(event)
+        db.flush()
+        associate(db, event, group, "exact")
+        db.flush()
+        reopen = db.scalars(
+            select(FeedbackGroupHistory).where(
+                FeedbackGroupHistory.action == "status_changed",
+                FeedbackGroupHistory.from_status == "resolved",
+            )
+        ).one()
+        reopen.created_at = event.created_at  # The live reopen happens inside the period.
+        db.add(ProcessingJob(event_id=event.id))
+        db.commit()
+    world.route_all()
+
+    with world.factory() as db:
+        counts = digest._summary(db, world.destination.id, project, slot - timedelta(days=7), slot)
+
+    assert (counts["resolved"], counts["reopened"]) == (0, 1)
 
 
 def test_digest_lists_top_open_groups_and_status_counts(tmp_path: Path) -> None:
@@ -439,6 +525,21 @@ def test_project_silent_for_over_the_window_gets_no_digest(tmp_path: Path) -> No
     world.group(project, "Long ago", 1, timedelta(days=7 + 29))
     world.route_all()
     assert _queue_one(world) is None
+
+
+def test_imported_report_is_not_the_last_report(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    world.group(project, "Last real report", 1, timedelta(days=17))
+    world.route_all()
+    recent = (world.slot.replace(tzinfo=UTC) - timedelta(days=2)).isoformat()
+    with world.factory() as db:
+        line = json.dumps({"question": "Imported from logs", "occurred_at": recent}).encode()
+        run_import(db, project, [line], None, dry_run=False)
+    message = _queue_one(world)
+    assert message is not None
+    last = (world.slot - timedelta(days=17)).replace(tzinfo=UTC).isoformat()
+    assert message["no_reports_since"] == last
 
 
 def test_reporting_project_has_no_line_and_test_events_are_not_reports(tmp_path: Path) -> None:

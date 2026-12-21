@@ -265,12 +265,16 @@ def _encode_cursor(project: Project) -> str:
 
 
 def _last_real_report_at(project: Project, db: Session) -> str | None:
-    """When the project last received a report that was not a "Send test event" event."""
+    """When the project's app last sent a report: not a test event, not an import."""
     if project.is_sample:
         return None
     latest = db.scalar(
         select(FeedbackEvent.created_at)
-        .where(FeedbackEvent.project_id == project.id, ~is_test_event())
+        .where(
+            FeedbackEvent.project_id == project.id,
+            FeedbackEvent.submitted_via != "import",
+            ~is_test_event(),
+        )
         .order_by(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc())
         .limit(1)
     )
@@ -419,8 +423,11 @@ def install_project_routes(app: Any) -> None:
         del auth
         db: Session = request.state.db
         project = _get_project(db, project_id)
+        # An import is not the app reporting, so it doesn't complete the first-report step.
         real_events = select(FeedbackEvent.id).where(
-            FeedbackEvent.project_id == project.id, ~is_test_event()
+            FeedbackEvent.project_id == project.id,
+            FeedbackEvent.submitted_via != "import",
+            ~is_test_event(),
         )
         count = db.scalar(select(func.count()).select_from(real_events.subquery())) or 0
         latest = db.execute(
