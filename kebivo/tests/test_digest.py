@@ -24,6 +24,7 @@ from kebivo.models import (
     Delivery,
     Destination,
     FeedbackEvent,
+    FeedbackEventTag,
     FeedbackGroup,
     FeedbackGroupHistory,
     ProcessingJob,
@@ -31,6 +32,7 @@ from kebivo.models import (
     RoutingMatch,
     RoutingRule,
     RoutingRuleDestination,
+    Tag,
 )
 from kebivo.settings import Settings
 from kebivo.tests.test_projects import make_client, write_headers
@@ -114,10 +116,19 @@ class World:
             db.commit()
             return project.id
 
-    def group(self, project_id: str, question: str, count: int, age: timedelta) -> str:
+    def group(
+        self, project_id: str, question: str, count: int, age: timedelta, *, test: bool = False
+    ) -> str:
         """Add count routed occurrences to one new group, created age before the slot."""
         with self.factory() as db:
             group: FeedbackGroup | None = None
+            tag: Tag | None = None
+            if test:
+                tag = db.scalar(select(Tag).where(Tag.project_id == project_id))
+                if tag is None:
+                    tag = Tag(project_id=project_id, name="Kebivo Test", slug="kebivo-test")
+                    db.add(tag)
+                    db.flush()
             for _ in range(count):
                 event = FeedbackEvent(
                     project_id=project_id,
@@ -129,6 +140,8 @@ class World:
                 )
                 db.add(event)
                 db.flush()
+                if tag is not None:
+                    db.add(FeedbackEventTag(event_id=event.id, tag_id=tag.id, from_submission=True))
                 if group is None:
                     group = create_initial_group(db, event)
                 else:
@@ -224,7 +237,8 @@ def test_digest_lists_top_open_groups_and_status_counts(tmp_path: Path) -> None:
 def test_empty_week_and_new_schedule_send_nothing(tmp_path: Path) -> None:
     world = World(tmp_path / "digest.db")
     project = world.project("Bot")
-    world.group(project, "Old", 3, timedelta(days=10))
+    # Silent for longer than the window before the period: not even a "No reports" line.
+    world.group(project, "Old", 3, timedelta(days=40))
     world.route_all()
     with world.factory() as db:
         assert digest.queue_due(db) == 0
@@ -383,6 +397,115 @@ def test_status_change_in_an_unrelated_project_is_not_summarized(
     assert summarized == [project]
     [row] = world.digests()
     assert row.project_id == project
+
+
+def _queue_one(world: World) -> dict[str, Any] | None:
+    with world.factory() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        created = digest.queue_due(db)
+        db.commit()
+    if not created:
+        return None
+    [row] = world.digests()
+    with world.factory() as db:
+        return digest.payload(db, row, None)
+
+
+def _digest_schema() -> Draft202012Validator:
+    schema = json.loads(
+        (Path(__file__).parents[2] / "docs/webhook-digest-payload.schema.json").read_text()
+    )
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+def test_project_that_stopped_reporting_gets_a_no_reports_line(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    # Ten days before the period, which starts seven days before the slot.
+    world.group(project, "Last real report", 2, timedelta(days=17))
+    world.route_all()
+    message = _queue_one(world)
+    assert message is not None
+    last = (world.slot - timedelta(days=17)).replace(tzinfo=UTC).isoformat()
+    assert message["no_reports_since"] == last
+    assert message["schema_version"] == "1.1"
+    assert (message["top_groups"], message["open_group_count"]) == ([], 0)
+    _digest_schema().validate(message)
+
+
+def test_project_silent_for_over_the_window_gets_no_digest(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    world.group(project, "Long ago", 1, timedelta(days=7 + 29))
+    world.route_all()
+    assert _queue_one(world) is None
+
+
+def test_reporting_project_has_no_line_and_test_events_are_not_reports(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    reporting = world.project("Reporting")
+    world.group(reporting, "Before", 1, timedelta(days=17))
+    world.group(reporting, "This week", 1, timedelta(days=1))
+    quiet = world.project("Quiet")
+    world.group(quiet, "Last real report", 1, timedelta(days=17))
+    # Send test event, after the real report and inside the period: not a report.
+    world.group(quiet, "Test event", 1, timedelta(days=2), test=True)
+    tests_only = world.project("Tests only")
+    world.group(tests_only, "Test before the period", 1, timedelta(days=10), test=True)
+    world.route_all()
+    with world.factory() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        assert digest.queue_due(db) == 2  # nothing for "Tests only"
+        db.commit()
+        messages = {row.project_id: digest.payload(db, row, None) for row in world.digests()}
+    assert messages[reporting]["no_reports_since"] is None
+    assert messages[quiet]["no_reports_since"] == (
+        (world.slot - timedelta(days=17)).replace(tzinfo=UTC).isoformat()
+    )
+    assert set(messages) == {reporting, quiet}
+    for message in messages.values():
+        _digest_schema().validate(message)
+    # The test event is still listed, so the line must say it isn't a real report.
+    assert [item["question"] for item in messages[quiet]["top_groups"]] == ["Test event"]
+    mail = _mail(messages[quiet], {"from": "bot@example.com", "to": ["team@example.com"]})
+    body = mail.get_body(("plain",))
+    assert body is not None
+    lines = body.get_content().splitlines()
+    since = (world.slot - timedelta(days=17)).date().isoformat()
+    assert lines[3].startswith(f"No real reports from Quiet since {since} (test events don't")
+    assert lines[5].startswith("1× Test event (last seen ")
+
+
+def test_slack_and_email_say_when_a_project_stopped_reporting(monkeypatch: Any) -> None:
+    message = digest.test_digest_payload()
+    message.update(top_groups=[], open_group_count=0, no_reports_since="2026-11-06T14:02:00+00:00")
+    _digest_schema().validate(message)
+    posted: list[dict[str, Any]] = []
+
+    async def post(url: str, headers: dict[str, str], body: bytes, **_: Any) -> tuple[int, None]:
+        posted.append(json.loads(body))
+        return 200, None
+
+    monkeypatch.setattr(base, "post_pinned", post)
+    asyncio.run(
+        REGISTRY["slack"].send(
+            message, {}, {"url": "https://hooks.slack.com/services/T/B/S"}, timeout=5
+        )
+    )
+    line = (
+        "No real reports from Test project since 2026-11-06 (test events don't count)."
+        " If your app should have sent some,"
+        " check that it still reaches Kebivo with a valid project token."
+    )
+    texts = [block["text"]["text"] for block in posted[0]["blocks"] if "text" in block]
+    assert texts == ["Kebivo weekly digest: Test project", line]
+    mail = _mail(message, {"from": "bot@example.com", "to": ["team@example.com"]})
+    subject = "[TEST] [Weekly digest] Test project — no real reports since 2026-11-06"
+    assert mail["Subject"] == subject
+    text = mail.get_body(("plain",))
+    assert text is not None
+    assert line in text.get_content()
+    assert "No open groups had new occurrences." not in text.get_content()
 
 
 def test_slack_and_email_render_digest(monkeypatch: Any) -> None:

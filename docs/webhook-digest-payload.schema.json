@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/webhook-digest-payload.schema.json",
-  "title": "Kebivo weekly digest webhook payload v1.0",
+  "title": "Kebivo weekly digest webhook payload v1.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,7 +17,7 @@
     "test"
   ],
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": {"enum": ["1.0", "1.1"]},
     "delivery_id": {"type": "string", "format": "uuid"},
     "event_type": {"const": "weekly_digest"},
     "project": {
@@ -58,6 +58,11 @@
     "open_group_count": {"type": "integer", "minimum": 0},
     "resolved_count": {"type": "integer", "minimum": 0},
     "reopened_count": {"type": "integer", "minimum": 0},
+    "no_reports_since": {
+      "description": "Since 1.1. When the project last sent a report, if it sent none in the period but did in the 28 days before it. Null otherwise. Reports sent with Send test event don't count.",
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
     "test": {"type": "boolean"}
   }
 }

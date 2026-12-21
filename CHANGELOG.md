@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- The 0.6.2 MCP `submit_feedback` tool also passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
+- The weekly digest now says "No real reports from <project> since <date>" when a project that sent reports routed to the destination in the 28 days before the period sent none in it. A revoked token, a changed Kebivo URL or a deploy that dropped the reporting call used to look like a quiet week, which sends nothing. Test events don't count as reports, and the line says so because the digest can still list them. The line stops once the last report is more than 28 days older than the start of the period, which is 35 days before a normal weekly digest. Email uses the subject `[Weekly digest] <project> — no real reports since <date>` for these digests. The webhook digest payload is now `schema_version` `1.1` with a `no_reports_since` field (a time, or `null`). See [weekly digest](docs/destinations.md#weekly-digest).
+
+### Upgrade
+
+- **Strict weekly digest receivers:** a receiver that validates digest webhooks against a saved copy of the 1.0 [digest payload schema](docs/webhook-digest-payload.schema.json) (`"const": "1.0"`, no extra fields) rejects 1.1 digests, which then retry and fail. Before upgrading, switch to the new schema, which accepts both versions, or allow `"1.1"` and the optional `no_reports_since` field. Event payloads are unchanged.
 
 ## 0.6.2 — 2026-12-19
 
@@ -17,6 +21,7 @@ Clearer errors and a more accurate inbox: a missing field or a full disk now say
 - In the sample data, the thumbs-down group "Can I return sale items?" has an administrator note that says what to check before fixing the bot's answer.
 - **Start with sample data** now shows the 0.6.1 features. The Shop assistant sample has a thumbs-down report whose inbox row says "Bot said: Yes, all items can be returned within 30 days.", and an open question, "How do I update the address on an order I already placed?", that the resolved delivery-address group points to as a possible reworded repeat. The sample now has 16 groups and 47 reports.
 - Kebivo now drops the tag `kebivo-test` from reports sent through REST or MCP, and stores the rest of the report as normal. Only **Send test event** marks a report as a test. Before, a client that sent the tag could keep a report from reopening a resolved group, leave it out of "reports since you resolved it", and mark its webhook deliveries `test: true`. Kebivo now also spots the tag by its normalized form, so **Send test event** still counts as a test in a project where an older `kebivo-test` tag has another display name, such as `Kebivo Test`.
+- The MCP `submit_feedback` tool now passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
 
 ### Upgrade
 
