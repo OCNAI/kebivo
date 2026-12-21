@@ -6,7 +6,7 @@ so a missed slot is sent once on the next start and never twice. After an outage
 spans several slots, one digest covers everything since the last handled slot, capped
 at MAX_CATCH_UP, instead of one digest per missed week. A project that reported to the
 destination in the SILENCE_WINDOW before the period but not at all in it gets a digest
-that says so, until it has been silent for longer than that.
+that says so, until its last report is more than SILENCE_WINDOW older than the period start.
 """
 
 from collections.abc import Iterable

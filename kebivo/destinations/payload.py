@@ -84,7 +84,7 @@ def digest_silence(message: dict[str, Any]) -> str | None:
     if not since:
         return None
     return (
-        f"No reports from {message['project']['name']} since {since[:10]}."
-        " If your app should have sent some, check that it still reaches Kebivo"
-        " with a valid project token."
+        f"No real reports from {message['project']['name']} since {since[:10]}"
+        " (test events don't count). If your app should have sent some,"
+        " check that it still reaches Kebivo with a valid project token."
     )

@@ -71,7 +71,7 @@ def _digest_mail(message: dict[str, Any], config: dict[str, Any]) -> EmailMessag
     subject = f"[Weekly digest] {_header(project)} — {message['open_group_count']} open groups"
     if silence:
         since = str(message["no_reports_since"])[:10]
-        subject = f"[Weekly digest] {_header(project)} — no reports since {since}"
+        subject = f"[Weekly digest] {_header(project)} — no real reports since {since}"
     mail["Subject"] = f"[TEST] {subject}" if message.get("test") is True else subject
     mail["Message-ID"] = f"<{delivery_id}@feedback.local>"
     mail["X-Feedback-Delivery-Id"] = delivery_id

@@ -465,6 +465,15 @@ def test_reporting_project_has_no_line_and_test_events_are_not_reports(tmp_path:
     assert set(messages) == {reporting, quiet}
     for message in messages.values():
         _digest_schema().validate(message)
+    # The test event is still listed, so the line must say it isn't a real report.
+    assert [item["question"] for item in messages[quiet]["top_groups"]] == ["Test event"]
+    mail = _mail(messages[quiet], {"from": "bot@example.com", "to": ["team@example.com"]})
+    body = mail.get_body(("plain",))
+    assert body is not None
+    lines = body.get_content().splitlines()
+    since = (world.slot - timedelta(days=17)).date().isoformat()
+    assert lines[3].startswith(f"No real reports from Quiet since {since} (test events don't")
+    assert lines[5].startswith("1× Test event (last seen ")
 
 
 def test_slack_and_email_say_when_a_project_stopped_reporting(monkeypatch: Any) -> None:
@@ -484,13 +493,15 @@ def test_slack_and_email_say_when_a_project_stopped_reporting(monkeypatch: Any) 
         )
     )
     line = (
-        "No reports from Test project since 2026-11-06. If your app should have sent some,"
+        "No real reports from Test project since 2026-11-06 (test events don't count)."
+        " If your app should have sent some,"
         " check that it still reaches Kebivo with a valid project token."
     )
     texts = [block["text"]["text"] for block in posted[0]["blocks"] if "text" in block]
     assert texts == ["Kebivo weekly digest: Test project", line]
     mail = _mail(message, {"from": "bot@example.com", "to": ["team@example.com"]})
-    assert mail["Subject"] == "[TEST] [Weekly digest] Test project — no reports since 2026-11-06"
+    subject = "[TEST] [Weekly digest] Test project — no real reports since 2026-11-06"
+    assert mail["Subject"] == subject
     text = mail.get_body(("plain",))
     assert text is not None
     assert line in text.get_content()
