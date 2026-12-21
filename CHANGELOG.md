@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-21
+
+Load the misses already in your logs: import JSONL or Kebivo exports without sending notifications, see when a reopened question gets the same answer, and catch a project whose weekly reporting went quiet.
 
 - New: `python -m kebivo.cli import --project <id or slug> [--dry-run] FILE` loads the misses already in your logs from JSON Lines: one object per line with `question` and optional `occurred_at`, `previous_answer`, `tags`, `event_type`, `conversation_id` and `source_reference`. Each report keeps its real date in the inbox, history and retention. Imported reports are never routed, so Slack, webhooks, email and the weekly digest get nothing. Exact matches are grouped without any LLM or embedding call. A report from before its group was resolved doesn't reopen it. Reports older than the retention cutoff are skipped and counted. `--dry-run` prints "N reports → M groups" and your 10 most repeated questions, and writes nothing. Invalid lines are listed by line number and the valid ones are written in one transaction. Kebivo export files are accepted too, keeping their groups. See [Import](docs/import.md).
 - The inbox and group pages read each group's newest bot answer through an index, so a group with 100,000 reports no longer slows the list down (about 0.9 s before).
@@ -14,7 +16,9 @@
 
 ### Upgrade
 
-Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). Startup runs one migration and makes a pre-upgrade copy. The migration rebuilds the `feedback_events` table so `submitted_via` can be `import`, and adds an index to group members. In the export and the admin feedback API, `submitted_via` can now be `import`, so strict consumers of the [export schema](docs/export.md) need to allow it. To roll back, restore the pre-upgrade copy: an older image won't start on the migrated database.
+Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). Stop the old container, pull `ghcr.io/ocnai/kebivo:0.7.0` (or update source and rebuild), start it on the same volume with the same options, and check `/health/ready`. Startup makes a pre-upgrade copy and runs one migration. The migration rebuilds the `feedback_events` table so `submitted_via` can be `import`, and adds an index to group members. In the export and the admin feedback API, `submitted_via` can now be `import`, so strict consumers of the [export schema](docs/export.md) need to allow it.
+
+On start, migration `0020` adds `import` to the allowed `submitted_via` values. A 0.6.2 image will not start on the migrated database, even before an import. To roll back, stop Kebivo and restore the pre-upgrade database backup (for example, `/data/pre-upgrade-0019_weekly_digest.sqlite3`). Changes made after that backup, including imported reports, will be lost. Keep the backup until the upgrade is accepted.
 
 - **Strict weekly digest receivers:** a receiver that validates digest webhooks against a saved copy of the 1.0 [digest payload schema](docs/webhook-digest-payload.schema.json) (`"const": "1.0"`, no extra fields) rejects 1.1 digests, which then retry and fail. Before upgrading, switch to the new schema, which accepts both versions, or allow `"1.1"` and the optional `no_reports_since` field. Event payloads are unchanged.
 - **Wrong-type field errors:** a wrong-type field error now has a different `message`, so match on its `code` (`list_type`, `dict_type` or `string_type`), which is unchanged. Strict clients that reject unknown fields need to allow `reopened.answer_changed` in the admin group list and detail.
