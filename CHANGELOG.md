@@ -22,6 +22,7 @@ Clearer errors and a more accurate inbox: a missing field or a full disk now say
 - In the sample data, the thumbs-down group "Can I return sale items?" has an administrator note that says what to check before fixing the bot's answer.
 - **Start with sample data** now shows the 0.6.1 features. The Shop assistant sample has a thumbs-down report whose inbox row says "Bot said: Yes, all items can be returned within 30 days.", and an open question, "How do I update the address on an order I already placed?", that the resolved delivery-address group points to as a possible reworded repeat. The sample now has 16 groups and 47 reports.
 - Kebivo now drops the tag `kebivo-test` from reports sent through REST or MCP, and stores the rest of the report as normal. Only **Send test event** marks a report as a test. Before, a client that sent the tag could keep a report from reopening a resolved group, leave it out of "reports since you resolved it", and mark its webhook deliveries `test: true`. Kebivo now also spots the tag by its normalized form, so **Send test event** still counts as a test in a project where an older `kebivo-test` tag has another display name, such as `Kebivo Test`.
+- The MCP `submit_feedback` tool now passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
 
 ### Upgrade
 
