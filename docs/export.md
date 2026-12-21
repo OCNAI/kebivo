@@ -14,7 +14,7 @@ Each line follows this JSON Schema:
     "id": {"type": "string", "format": "uuid"},
     "project_id": {"type": "string", "format": "uuid"},
     "event_type": {"enum": ["knowledge_gap", "knowledge_correction"]},
-    "submitted_via": {"enum": ["rest", "mcp"]},
+    "submitted_via": {"enum": ["rest", "mcp", "import"]},
     "question": {"type": "string"},
     "correction": {"type": ["string", "null"]},
     "previous_answer": {"type": ["string", "null"]},

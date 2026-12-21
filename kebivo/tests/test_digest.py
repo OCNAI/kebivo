@@ -19,6 +19,8 @@ from kebivo.destinations import routes as destination_routes
 from kebivo.destinations.base import REGISTRY, DeliveryResult
 from kebivo.destinations.smtp import _mail
 from kebivo.feedback.groups import associate, create_initial_group
+from kebivo.feedback.service import normalized_question_hash
+from kebivo.importer import run_import
 from kebivo.models import (
     Base,
     Delivery,
@@ -175,6 +177,40 @@ def test_routing_queues_for_digest_without_event_delivery(tmp_path: Path) -> Non
         assert db.scalars(select(Delivery)).all() == []
         outcomes = db.scalars(select(RoutingMatch.outcome)).all()
     assert outcomes == ["digest_queued", "digest_queued"]
+
+
+def test_import_reopen_does_not_send_digest_for_previously_routed_group(tmp_path: Path) -> None:
+    world = World(tmp_path / "digest.db")
+    project = world.project("Bot")
+    question = "Where is the refund form?"
+    group_id = world.group(project, question, 1, timedelta(days=30))
+    world.route_all()
+    resolved = world.slot.replace(tzinfo=UTC) - timedelta(days=20)
+    with world.factory() as db:
+        event = db.scalars(select(FeedbackEvent)).one()
+        event.normalized_question_hash = normalized_question_hash(
+            project, "knowledge_gap", question
+        )
+        group = db.get(FeedbackGroup, group_id)
+        assert group is not None
+        group.status = "resolved"
+        group.resolved_at = group.status_changed_at = resolved
+        db.commit()
+    recent = (world.slot.replace(tzinfo=UTC) - timedelta(days=1)).isoformat()
+    with world.factory() as db:
+        summary = run_import(
+            db,
+            project,
+            [json.dumps({"question": question, "occurred_at": recent}).encode()],
+            None,
+            dry_run=False,
+        )
+    assert summary.reopened == 1
+    with world.factory() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        assert digest.queue_due(db) == 0
+        db.commit()
+    assert world.digests() == []
 
 
 def test_digest_lists_top_open_groups_and_status_counts(tmp_path: Path) -> None:

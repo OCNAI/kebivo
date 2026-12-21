@@ -81,6 +81,7 @@ def _summary(
             FROM feedback_groups g JOIN feedback_group_history h ON h.group_id=g.id
             WHERE g.project_id=:project AND h.action='status_changed'
               AND h.created_at >= :start AND h.created_at < :end
+              AND json_extract(h.details_json, '$.source') IS NOT 'import'
               AND EXISTS (SELECT 1 FROM feedback_group_members gm
                   JOIN routing_matches m ON m.event_id=gm.event_id
                   WHERE gm.group_id=g.id AND m.destination_id=:destination
@@ -129,7 +130,8 @@ def queue_due(db: Session, now: datetime | None = None) -> int:
                 SELECT p.id FROM projects p JOIN feedback_groups g ON g.project_id=p.id
                 WHERE p.is_sample=0 AND EXISTS (SELECT 1 FROM feedback_group_history h
                     WHERE h.group_id=g.id AND h.action='status_changed'
-                      AND h.created_at >= :start AND h.created_at < :end)
+                      AND h.created_at >= :start AND h.created_at < :end
+                      AND json_extract(h.details_json, '$.source') IS NOT 'import')
                   AND EXISTS (SELECT 1 FROM feedback_group_members gm
                     JOIN routing_matches m ON m.event_id=gm.event_id
                     WHERE gm.group_id=g.id AND m.destination_id=:destination

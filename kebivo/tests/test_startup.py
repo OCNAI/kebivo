@@ -27,14 +27,14 @@ from kebivo.startup import (
 )
 
 BEFORE_HEAD = "0018_star_prompt_dismissal"
-HEAD = "0019_weekly_digest"
+HEAD = "0020_import_reports"
 
 BAD_MIGRATION = """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0020_broken"
-down_revision = "0019_weekly_digest"
+revision = "0021_broken"
+down_revision = "0020_import_reports"
 branch_labels = None
 depends_on = None
 
@@ -76,13 +76,13 @@ def test_failed_migration_rolls_back_the_whole_run(
     database, config = migrations
     command.upgrade(config, BEFORE_HEAD)
     before = _schema(database)
-    bad = Path(config.get_main_option("script_location") or "") / "versions" / "0020_broken.py"
+    bad = Path(config.get_main_option("script_location") or "") / "versions" / "0021_broken.py"
     bad.write_text(BAD_MIGRATION)
 
     with pytest.raises(RuntimeError, match="broken migration"):
         prepare_database(database, config)
 
-    # 0019 and the broken migration both ran in one transaction: nothing stuck.
+    # 0019, 0020 and the broken migration ran in one transaction: nothing stuck.
     assert current_revision(database) == BEFORE_HEAD
     assert _schema(database) == before
     with sqlite3.connect(database) as db:

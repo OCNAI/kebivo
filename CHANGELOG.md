@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+- New: `python -m kebivo.cli import --project <id or slug> [--dry-run] FILE` loads the misses already in your logs from JSON Lines: one object per line with `question` and optional `occurred_at`, `previous_answer`, `tags`, `event_type`, `conversation_id` and `source_reference`. Each report keeps its real date in the inbox, history and retention. Imported reports are never routed, so Slack, webhooks, email and the weekly digest get nothing. Exact matches are grouped without any LLM or embedding call. A report from before its group was resolved doesn't reopen it. Reports older than the retention cutoff are skipped and counted. `--dry-run` prints "N reports → M groups" and your 10 most repeated questions, and writes nothing. Invalid lines are listed by line number and the valid ones are written in one transaction. Kebivo export files are accepted too, keeping their groups. See [Import](docs/import.md).
+- The inbox and group pages read each group's newest bot answer through an index, so a group with 100,000 reports no longer slows the list down (about 0.9 s before).
 - The 0.6.2 MCP `submit_feedback` tool also passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
+
+### Upgrade
+
+Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). Startup runs one migration and makes a pre-upgrade copy. The migration rebuilds the `feedback_events` table so `submitted_via` can be `import`, and adds an index to group members. In the export and the admin feedback API, `submitted_via` can now be `import`, so strict consumers of the [export schema](docs/export.md) need to allow it. To roll back, restore the pre-upgrade copy: an older image won't start on the migrated database.
 
 ## 0.6.2 — 2026-12-19
 
