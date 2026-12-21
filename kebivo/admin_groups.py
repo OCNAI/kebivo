@@ -265,8 +265,7 @@ def _reopening_event(db: Session, group_id: str, since: datetime) -> FeedbackEve
     return db.get(FeedbackEvent, opener_id) if opener_id else None
 
 
-def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
-    event = _reopening_event(db, group_id, since)
+def _reopening_report(event: FeedbackEvent | None) -> dict[str, Any] | None:
     if event is None:
         return None
     return {
@@ -289,10 +288,12 @@ def _answer_key(answer: str) -> str:
     return " ".join(answer.translate(_QUOTES).casefold().split())
 
 
-def _answer_changed(db: Session, group_id: str, resolved_on: datetime) -> bool | None:
-    """Whether the report that reopened the group got a different answer from the bot than
-    the last report before the resolve. None unless both sent ``previous_answer``."""
-    opener = _reopening_event(db, group_id, resolved_on)
+def _answer_changed(
+    db: Session, group_id: str, resolved_on: datetime, opener: FeedbackEvent | None
+) -> bool | None:
+    """Whether ``opener``, the report that reopened the group, got a different answer from
+    the bot than the last report before the resolve. None unless both sent
+    ``previous_answer``."""
     if opener is None or not opener.previous_answer:
         return None
     before = db.scalar(
@@ -397,8 +398,11 @@ def _reports_since_resolved(
     return result
 
 
-def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, Any]]:
-    """Whether a resolved group stayed quiet, and what the administrator changed."""
+def _follow_up(
+    db: Session, groups: list[FeedbackGroup], *, with_report: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Whether a resolved group stayed quiet, and what the administrator changed.
+    ``with_report`` adds the report that reopened each group, as the detail page shows."""
     result: dict[str, dict[str, Any]] = {
         group.id: {
             "resolved_at": _iso_utc(group.resolved_at) if group.resolved_at else None,
@@ -451,12 +455,20 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
                 FeedbackGroupMember.added_at >= since[group.id],
             )
         )
-        result[group.id]["reopened"] = {
+        opener = (
+            _reopening_event(db, group.id, since[group.id]) if resolved_on or with_report else None
+        )
+        reopened_row: dict[str, Any] = {
             "reopened_at": _iso_utc(reopened_at),
             "resolved_at": _iso_utc(resolved_on) if resolved_on else None,
             "new_occurrences": new or 0,
-            "answer_changed": _answer_changed(db, group.id, resolved_on) if resolved_on else None,
+            "answer_changed": _answer_changed(db, group.id, resolved_on, opener)
+            if resolved_on
+            else None,
         }
+        if with_report:
+            reopened_row["report"] = _reopening_report(opener)
+        result[group.id]["reopened"] = reopened_row
     resolved_ids = [group.id for group in candidates if group.status == "resolved"]
     if resolved_ids:
         # A resolved group only gains later reports by an administrator merge (a matching
@@ -834,12 +846,8 @@ def install_admin_group_routes(app: Any) -> None:
         event = db.get(FeedbackEvent, group.representative_event_id)
         assert project is not None and event is not None
         tags = _tag_rows(db, [group.id])[group.id]
-        follow_up = _follow_up(db, [group])[group.id]
-        if follow_up["reopened"] is not None:
-            reopened = follow_up["reopened"]
-            since = datetime.fromisoformat(reopened["resolved_at"] or reopened["reopened_at"])
-            reopened["report"] = _reopening_report(db, group.id, since)
-        elif group.status == "resolved":
+        follow_up = _follow_up(db, [group], with_report=True)[group.id]
+        if follow_up["reopened"] is None and group.status == "resolved":
             follow_up["reports_since_resolved"] = _reports_since_resolved(db, [(group, project)])[
                 group.id
             ]

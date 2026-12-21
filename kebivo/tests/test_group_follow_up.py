@@ -298,3 +298,28 @@ def test_client_test_tag_is_ignored_on_rest_reports(tmp_path: Path) -> None:
     row = _row(client, group_id, reopened="true")
     assert row is not None and row["reopened"]
     app.state.engine.dispose()
+
+
+def test_group_detail_looks_up_the_reopening_report_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kebivo import admin_groups
+
+    client, app, project, token = setup(tmp_path)
+    group_id = _group(client, project["id"], token)
+    post(client, token, {**QUESTION, "previous_answer": "Yes."})
+    _resolve(client, group_id)
+    opener = post(client, token, {**QUESTION, "previous_answer": "No."}).json()["event_id"]
+    calls: list[str] = []
+    lookup = admin_groups._reopening_event
+
+    def counted(*args: Any) -> Any:
+        calls.append(args[1])
+        return lookup(*args)
+
+    monkeypatch.setattr(admin_groups, "_reopening_event", counted)
+    detail = client.get(f"/api/v1/admin/groups/{group_id}").json()
+    assert calls == [group_id]
+    assert detail["reopened"]["answer_changed"] is True
+    assert detail["reopened"]["report"]["event_id"] == opener
+    app.state.engine.dispose()
