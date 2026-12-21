@@ -7,6 +7,7 @@
 - The reopened line says when you resolved the group the way the rest of the row does, such as "since you resolved it 3 minutes ago", and switches to a date after 7 days. Hover for the exact time.
 - A resolved group that kept getting other reports now says "N reports on other questions since" instead of "This project sent N other reports in that time".
 - A REST report or MCP tool call with a field of the wrong type now says what the field takes: `tags must be a list of strings`, `metadata must be an object`, or `<field> must be a string`, for example `previous_answer must be a string`. Before, these said `Invalid value`. The field, the code and the response shape are unchanged.
+- MCP submission tools now accept the optional `metadata` object that REST already accepts.
 - After **Create token**, the whole secret shows in a read-only field that selects all of it when you click in, next to **Copy token**. The token table still shows only the prefix.
 
 ### Upgrade

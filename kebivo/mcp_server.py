@@ -71,6 +71,7 @@ _GAP_FIELDS = (
     "question",
     "context",
     "previous_answer",
+    "metadata",
     "tags",
     "source_event_id",
     "conversation_id",
@@ -82,6 +83,7 @@ _CORRECTION_FIELDS = (
     "correction",
     "previous_answer",
     "source_reference",
+    "metadata",
     "tags",
     "source_event_id",
     "conversation_id",
@@ -110,6 +112,8 @@ def _schema(fields: tuple[str, ...], required: list[str]) -> dict[str, Any]:
                 "maxItems": 20,
                 "items": {"type": "string", "minLength": 1, "maxLength": 64},
             }
+        elif field == "metadata":
+            properties[field] = {"type": "object"}
         else:
             properties[field] = {"type": "string", "maxLength": _FIELDS[field]}
             if field in {"question", "correction", "idempotency_key"}:

@@ -61,6 +61,7 @@ The total HTTP request body limit is 131,072 bytes.
 | `correction` | — | Required | 1–20,000 characters; proposed answer or correction for review. |
 | `context` | Optional | — | Up to 4,000 characters of relevant context. |
 | `previous_answer` | Optional | Optional | Up to 10,000 characters; the prior answer, if any. |
+| `metadata` | Optional | Optional | JSON object, at most 8,192 bytes serialized and 8 levels deep. |
 | `source_reference` | — | Optional | Up to 2,000 characters; source supplied with the correction. |
 | `tags` | Optional | Optional | Up to 20 strings; each display name and normalized tag must be 1–64 characters. Tags are normalized and deduplicated. |
 | `source_event_id` | Optional | Optional | Up to 256 characters; caller's source event identifier. |
