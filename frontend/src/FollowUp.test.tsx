@@ -1,3 +1,4 @@
+import type React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -161,5 +162,41 @@ describe('whether a fix worked', () => {
     expect(container.querySelector('#resolve-change')).toBeNull();
     expect(requests.some(request => request.method === 'POST')).toBe(false);
     expect(container.textContent).toContain('no exact repeats since');
+  });
+});
+
+describe('reopened line', () => {
+  const reopened = (resolved_at: string | null, answer_changed?: boolean | null) => ({
+    status: 'open', representative: { question_excerpt: 'Do you ship to Canada?' },
+    reopened: { reopened_at: new Date(now).toISOString(), resolved_at, new_occurrences: 1, answer_changed },
+  });
+  const render = (group: React.ComponentProps<typeof FollowUp>['group']) => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    act(() => root.render(<FollowUp group={group} />));
+    const text = container.textContent ?? '';
+    const title = container.querySelector('time')?.getAttribute('title');
+    act(() => root.unmount());
+    return { text, title };
+  };
+
+  it('says whether the bot gave the same answer, and nothing when either answer is missing', () => {
+    const resolved = new Date(now - 3 * 60000).toISOString();
+    expect(render(reopened(resolved, false)).text).toContain('since you resolved it 3 minutes ago. Same answer as before you resolved it.');
+    expect(render(reopened(resolved, true)).text).toContain('since you resolved it 3 minutes ago. Answer changed since you resolved it.');
+    for (const missing of [null, undefined]) {
+      const { text } = render(reopened(resolved, missing));
+      expect(text).toContain('since you resolved it 3 minutes ago.');
+      expect(text).not.toMatch(/same answer|answer changed/i);
+    }
+  });
+
+  it('switches to the locale date only after 7 days, keeping the exact time in the title', () => {
+    const recent = daysAgo(6);
+    expect(render(reopened(recent)).text).toContain('since you resolved it 6 days ago.');
+    expect(render(reopened(recent)).title).toBe(new Date(recent).toLocaleString());
+    const old = daysAgo(8);
+    expect(render(reopened(old)).text).toContain(`since you resolved it on ${new Date(old).toLocaleDateString()}.`);
+    expect(render(reopened(old)).title).toBe(new Date(old).toLocaleString());
   });
 });

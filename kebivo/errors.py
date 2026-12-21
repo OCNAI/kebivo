@@ -25,6 +25,15 @@ def field_message(field: str | None, code: str) -> str:
     """The message for one invalid field. Names the field, never the submitted value."""
     if code == "missing":
         return f"{field} is required" if field else "A value is required"
+    if not field:
+        return "Invalid value"
+    # MCP reports a bad tag as "tags", REST as "tags.0": both mean the same fix.
+    if field.split(".")[0] == "tags" and code in ("list_type", "string_type"):
+        return "tags must be a list of strings"
+    if code == "string_type":
+        return f"{field} must be a string"
+    if code == "dict_type":
+        return f"{field} must be an object"
     return "Invalid value"
 
 

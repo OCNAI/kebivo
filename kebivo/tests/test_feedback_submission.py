@@ -175,6 +175,36 @@ def test_missing_required_field_says_it_is_required(tmp_path: Path) -> None:
     assert counts(app) == before
 
 
+@pytest.mark.parametrize(
+    ("extra", "field", "code", "message"),
+    [
+        ({"tags": "billing"}, "tags", "list_type", "tags must be a list of strings"),
+        ({"tags": [1]}, "tags.0", "string_type", "tags must be a list of strings"),
+        ({"metadata": "plan=pro"}, "metadata", "dict_type", "metadata must be an object"),
+        ({"metadata": [1]}, "metadata", "dict_type", "metadata must be an object"),
+        (
+            {"previous_answer": 7},
+            "previous_answer",
+            "string_type",
+            "previous_answer must be a string",
+        ),
+        ({"question": 7}, "question", "string_type", "question must be a string"),
+    ],
+)
+def test_wrong_type_says_what_the_field_takes(
+    tmp_path: Path, extra: dict[str, object], field: str, code: str, message: str
+) -> None:
+    client, app, _, token = setup(tmp_path)
+    before = counts(app)
+    response = post(client, token, {"event_type": "knowledge_gap", "question": "q", **extra})
+    assert response.status_code == 422
+    assert response.json()["error"]["details"]["fields"] == [
+        {"field": field, "code": code, "message": message}
+    ]
+    assert "billing" not in response.text and "plan=pro" not in response.text
+    assert counts(app) == before
+
+
 def test_twenty_one_tags_rejected_without_writes(tmp_path: Path) -> None:
     client, app, _, token = setup(tmp_path)
     before = counts(app)

@@ -246,7 +246,7 @@ def _excerpt(text: str, limit: int = 280) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
+def _reopening_event(db: Session, group_id: str, since: datetime) -> FeedbackEvent | None:
     """The newest report that reopened the group, wherever it falls in the occurrence pages."""
     # CROSS JOIN keeps indexed target history outermost, with one member lookup per event.
     opener_id = db.scalar(
@@ -262,7 +262,11 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
         ).bindparams(bindparam("since", type_=DateTime(timezone=True))),
         {"group_id": group_id, "since": since},
     )
-    event = db.get(FeedbackEvent, opener_id) if opener_id else None
+    return db.get(FeedbackEvent, opener_id) if opener_id else None
+
+
+def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
+    event = _reopening_event(db, group_id, since)
     if event is None:
         return None
     return {
@@ -273,6 +277,38 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
         else None,
         "received_at": _iso_utc(event.created_at),
     }
+
+
+# Curly, straight and other quote marks all compare as one.
+_QUOTES = str.maketrans(
+    dict.fromkeys("'\"`\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u00ab\u00bb", '"')
+)
+
+
+def _answer_key(answer: str) -> str:
+    return " ".join(answer.translate(_QUOTES).casefold().split())
+
+
+def _answer_changed(db: Session, group_id: str, resolved_on: datetime) -> bool | None:
+    """Whether the report that reopened the group got a different answer from the bot than
+    the last report before the resolve. None unless both sent ``previous_answer``."""
+    opener = _reopening_event(db, group_id, resolved_on)
+    if opener is None or not opener.previous_answer:
+        return None
+    before = db.scalar(
+        select(FeedbackEvent.previous_answer)
+        .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
+        .where(
+            FeedbackGroupMember.group_id == group_id,
+            FeedbackGroupMember.added_at < resolved_on,
+            ~is_test_event(),
+        )
+        .order_by(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc())
+        .limit(1)
+    )
+    if not before:
+        return None
+    return _answer_key(before) != _answer_key(opener.previous_answer)
 
 
 # Each word search costs tens of ms on a large project, so the inbox list runs at most this
@@ -419,6 +455,7 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
             "reopened_at": _iso_utc(reopened_at),
             "resolved_at": _iso_utc(resolved_on) if resolved_on else None,
             "new_occurrences": new or 0,
+            "answer_changed": _answer_changed(db, group.id, resolved_on) if resolved_on else None,
         }
     resolved_ids = [group.id for group in candidates if group.status == "resolved"]
     if resolved_ids:

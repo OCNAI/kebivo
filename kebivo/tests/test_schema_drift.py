@@ -67,6 +67,11 @@ def test_write_tool_limits_match_rest_validation(
         assert spec["items"].get("minLength", 0) == 1
         with pytest.raises(ValueError):
             normalize_tag_v1("")
+    elif spec["type"] == "object":
+        assert field == "metadata"
+        assert _accepts(tool, field, {"source": "docs"})
+        assert not _accepts(tool, field, "source=docs")
+        assert not _accepts(tool, field, {"source": "x" * 8192})
     else:
         limit = spec["maxLength"]
         assert _accepts(tool, field, "x" * limit)
