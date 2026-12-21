@@ -406,6 +406,16 @@ describe('authenticated dashboard', () => {
     expect(container.querySelector('.token-form [role="alert"]')?.textContent).toBe('feedback:correction needs feedback:gap.');
     expect(created).toEqual([]);
   });
+  it('shows the whole new token in a read-only field that selects all on focus', async () => {
+    const { submit } = await renderTokenForm();
+    await submit();
+    const field = container.querySelector<HTMLTextAreaElement>('#new-token')!;
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe('kebivo_pt_x');
+    act(() => field.focus());
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 'kebivo_pt_x'.length]);
+    expect(field.nextElementSibling?.textContent).toBe('Copy token');
+  });
   it('clears the created notice when a token scope guard error appears', async () => {
     const { check, submit } = await renderTokenForm();
     await submit();

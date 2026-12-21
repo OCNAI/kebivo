@@ -174,6 +174,8 @@ their protocol-native shapes. A validation tool result, for example, has
 `{"error":{"code":"validation_error","fields":[{"field":"question","code":"...","message":"Invalid value"}]}}`.
 A missing required argument has `"code":"missing"` and the message
 `question is required`; an argument the tool doesn't take says `Unknown field`.
+An argument of the wrong type says what it takes: `tags must be a list of strings`,
+or `<field> must be a string`, for example `previous_answer must be a string`.
 The server logs request metadata and error types, never token values, tool
 arguments, question or correction content, or response bodies. Treat the local
 database and any upstream proxy logs according to your own privacy policy.

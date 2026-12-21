@@ -76,9 +76,9 @@ describe('telling a fix that held from reporting that broke', () => {
 
   it('counts the project traffic when the fix held', () => {
     act(() => root.render(<FollowUp group={{ ...resolved, reports_since_resolved: 14 }} />));
-    expect(container.textContent).toContain('This project sent 14 other reports in that time.');
+    expect(container.textContent).toContain('14 reports on other questions since.');
     act(() => root.render(<FollowUp group={{ ...resolved, reports_since_resolved: 1 }} />));
-    expect(container.textContent).toContain('This project sent 1 other report in that time.');
+    expect(container.textContent).toContain('1 report on another question since.');
     act(() => root.render(<FollowUp group={resolved} />));
     expect(container.textContent).not.toContain('This project');
   });

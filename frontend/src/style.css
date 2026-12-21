@@ -145,6 +145,8 @@ tbody th small { display: block; margin-top: 4px; color: #5f6f67; font-weight: 4
 .secret-reveal label { display: block; margin-bottom: 5px; }
 .copy-row { display: flex; gap: 8px; }
 .copy-row input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+/* The whole secret, wrapped, so selecting the field copies all of it. */
+.copy-row .token-secret { flex: 1; min-width: 0; resize: none; overflow-wrap: anywhere; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .dismiss-button { margin-top: 9px; min-height: 32px; }
 .error-message { margin: 0 0 13px; padding: 10px 12px; color: #873e3e; background: #fff0ef; border-radius: 8px; font-size: 12px; }
 .notice { margin: 0 0 12px; color: #276047; font-size: 12px; }

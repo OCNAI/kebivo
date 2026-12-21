@@ -652,3 +652,37 @@ def test_unexpected_error_and_logs_hide_values(
     assert both not in captured
     assert "private-exception-marker" not in captured
     assert _counts(app) == before
+
+
+def test_wrong_type_says_what_the_argument_takes(
+    running: tuple[str, Any, dict[str, Any], str, str],
+) -> None:
+    url, app, _, _, both = running
+    before = _counts(app)
+    cases: list[tuple[dict[str, Any], str, str]] = [
+        ({"question": "q", "tags": "billing"}, "tags", "list_type"),
+        ({"question": "q", "tags": [1]}, "tags", "string_type"),
+        ({"question": "q", "previous_answer": 7}, "previous_answer", "string_type"),
+        ({"question": 7}, "question", "string_type"),
+    ]
+
+    async def submit() -> list[Any]:
+        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {both}"}) as http:
+            async with streamable_http_client(
+                url + "/mcp", http_client=http, terminate_on_close=False
+            ) as streams:
+                async with ClientSession(*streams[:2]) as session:
+                    await session.discover()
+                    return [await session.call_tool(GAP, arguments) for arguments, *_ in cases]
+
+    messages = {
+        "tags": "tags must be a list of strings",
+        "previous_answer": "previous_answer must be a string",
+        "question": "question must be a string",
+    }
+    for result, (_, field, code) in zip(asyncio.run(submit()), cases, strict=True):
+        assert result.is_error
+        assert result.structured_content["error"]["fields"] == [
+            {"field": field, "code": code, "message": messages[field]}
+        ]
+    assert _counts(app) == before

@@ -2,7 +2,7 @@ import React from 'react';
 import { apiRequest } from './api';
 import { FirstRunEmpty, SampleBadge } from './FirstRun';
 
-type FollowUpInfo = { status: string; project?: { id: string }; representative?: { question_excerpt?: string; question?: string }; resolved_at?: string | null; last_seen_at?: string | null; reopened?: { reopened_at: string; resolved_at: string | null; new_occurrences: number; report?: { event_id: string; question_excerpt: string; previous_answer_excerpt?: string | null; received_at: string } | null } | null; resolution_note?: { id: string; body: string } | null; reports_since_resolved?: number | null; merged_since_resolved?: number; similar_since_resolved?: number };
+type FollowUpInfo = { status: string; project?: { id: string }; representative?: { question_excerpt?: string; question?: string }; resolved_at?: string | null; last_seen_at?: string | null; reopened?: { reopened_at: string; resolved_at: string | null; new_occurrences: number; answer_changed?: boolean | null; report?: { event_id: string; question_excerpt: string; previous_answer_excerpt?: string | null; received_at: string } | null } | null; resolution_note?: { id: string; body: string } | null; reports_since_resolved?: number | null; merged_since_resolved?: number; similar_since_resolved?: number };
 type Group = FollowUpInfo & { id: string; project: { id: string; name: string; slug: string; is_sample?: boolean }; event_type: string; representative: { event_id: string; question_excerpt: string }; latest_answer_excerpt?: string | null; tags: { slug: string; name: string }[]; status: string; occurrence_count: number; first_seen_at: string; last_seen_at: string; delivery_summary: { delivered: number; in_progress: number; failed: number } };
 type Page = { items: Group[]; next_cursor: string | null };
 type GroupSummary = { total_groups: number; groups_by_status: Record<string, number>; reopened?: number };
@@ -18,6 +18,8 @@ export function relativeDate(value: string) {
 }
 // A resolved_at slightly ahead of the browser clock still counts as just resolved.
 const resolvedWithinQuietGrace = (resolvedAt: number) => Date.now() - resolvedAt < 24 * 60 * 60 * 1000;
+// The reopened line uses the row's relative form, until a date reads better than "3 weeks ago".
+const resolvedThisWeek = (resolvedAt: string) => Date.now() - Date.parse(resolvedAt) < 7 * 24 * 60 * 60 * 1000;
 // One line under the title, so a wrong answer doesn't read like an unanswered question.
 function BotAnswer({ group }: { group: Group }) {
   const answer = group.latest_answer_excerpt;
@@ -27,10 +29,12 @@ function BotAnswer({ group }: { group: Group }) {
 export function FollowUp({ group }: { group: FollowUpInfo }) {
   const note = group.resolution_note && <span className="follow-up-note safe-text" dir="auto" title={group.resolution_note.body}>You changed: {group.resolution_note.body}</span>;
   if (group.reopened) {
-    const { resolved_at: resolvedAt, new_occurrences: count, report } = group.reopened;
+    const { resolved_at: resolvedAt, new_occurrences: count, answer_changed: changed, report } = group.reopened;
+    const recent = resolvedAt && resolvedThisWeek(resolvedAt);
+    const answer = changed === true ? ' Answer changed since you resolved it.' : changed === false ? ' Same answer as before you resolved it.' : '';
     const title = group.representative?.question_excerpt ?? group.representative?.question;
     const questionDiffers = title?.trim().toLocaleLowerCase() !== report?.question_excerpt.trim().toLocaleLowerCase();
-    return <span className="follow-up"><span className="status status-reopened">Reopened</span> <span>{count} new {count === 1 ? 'report' : 'reports'} since you resolved it{resolvedAt && <> on <time dateTime={resolvedAt} title={exactDate(resolvedAt)}>{new Date(resolvedAt).toLocaleDateString()}</time></>}</span>{note}{report && <span className="follow-up-report">Report that reopened it, <time dateTime={report.received_at} title={exactDate(report.received_at)}>{relativeDate(report.received_at)}</time>.{questionDiffers && <> <q className="safe-text" dir="auto">{report.question_excerpt}</q></>}{report.previous_answer_excerpt && <> Your bot answered: <q className="safe-text" dir="auto">{report.previous_answer_excerpt}</q></>}</span>}</span>;
+    return <span className="follow-up"><span className="status status-reopened">Reopened</span> <span>{count} new {count === 1 ? 'report' : 'reports'} since you resolved it{resolvedAt && <> {recent ? '' : 'on '}<time dateTime={resolvedAt} title={exactDate(resolvedAt)}>{recent ? relativeDate(resolvedAt) : new Date(resolvedAt).toLocaleDateString()}</time></>}.{answer}</span>{note}{report && <span className="follow-up-report">Report that reopened it, <time dateTime={report.received_at} title={exactDate(report.received_at)}>{relativeDate(report.received_at)}</time>.{questionDiffers && <> <q className="safe-text" dir="auto">{report.question_excerpt}</q></>}{report.previous_answer_excerpt && <> Your bot answered: <q className="safe-text" dir="auto">{report.previous_answer_excerpt}</q></>}</span>}</span>;
   }
   if (group.status !== 'resolved' || !group.resolved_at) return null;
   const resolvedAt = Date.parse(group.resolved_at);
@@ -47,7 +51,7 @@ export function FollowUp({ group }: { group: FollowUpInfo }) {
     return <span className="follow-up"><span>Resolved <time dateTime={group.resolved_at} title={exactDate(group.resolved_at)}>{relativeDate(group.resolved_at)}</time>, no new reports since</span>{note}</span>;
   }
   const traffic = others == null || (others === 0 && similar > 0) ? null : others > 0
-    ? <span className="follow-up-traffic">This project sent {others} other {others === 1 ? 'report' : 'reports'} in that time.</span>
+    ? <span className="follow-up-traffic">{others} {others === 1 ? 'report on another question' : 'reports on other questions'} since.</span>
     : <span className="follow-up-traffic follow-up-warning">No reports at all from this project since. {group.project ? <a className="app-link" href={`/?project=${encodeURIComponent(group.project.id)}`}>Check the integration.</a> : 'Check the integration.'}</span>;
   // An exact repeat reopens the group, but a reworded one opens a new group: with other traffic,
   // "no new reports" could be false. The list searches only its first rows and leaves the count

@@ -114,6 +114,33 @@ def test_reopening_report_includes_previous_answer_excerpt_or_null(tmp_path: Pat
     app.state.engine.dispose()
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "changed"),
+    [
+        ("Yes, we ship to Canada.", "  yes,  WE ship to canada. ", False),
+        ("It\u2019s \u201cfree\u201d over $50.", 'It\'s "free" over $50.', False),
+        ("Yes, we ship to Canada.", "No, only to the US.", True),
+        (None, "No, only to the US.", None),
+        ("Yes, we ship to Canada.", None, None),
+    ],
+)
+def test_reopened_says_whether_the_answer_changed(
+    tmp_path: Path, before: str | None, after: str | None, changed: bool | None
+) -> None:
+    client, app, project, token = setup(tmp_path)
+    group_id = _group(client, project["id"], token)
+    if before is not None:
+        post(client, token, {**QUESTION, "previous_answer": before})
+    _resolve(client, group_id)
+    post(client, token, {**QUESTION, "previous_answer": after} if after else QUESTION)
+    row = _row(client, group_id, reopened="true")
+    detail = client.get(f"/api/v1/admin/groups/{group_id}").json()
+    assert row is not None
+    assert row["reopened"]["answer_changed"] is changed
+    assert detail["reopened"]["answer_changed"] is changed
+    app.state.engine.dispose()
+
+
 def test_note_on_resolve_is_optional_and_needs_a_resolved_group(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     group_id = _group(client, project["id"], token)

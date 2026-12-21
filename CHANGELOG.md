@@ -3,6 +3,15 @@
 ## Unreleased
 
 - The 0.6.2 MCP `submit_feedback` tool also passes the client address resolved through trusted `X-Forwarded-For` proxies to ingestion, as REST already does.
+- A reopened group says whether your fix changed the bot's answer. When the report that reopened it and the last report before you resolved it both sent `previous_answer`, the inbox row and group page add "Same answer as before you resolved it." or "Answer changed since you resolved it.". Case, spacing and quote style don't count as a change. The group list and detail return this as `reopened.answer_changed` (`true`, `false` or `null`).
+- The reopened line says when you resolved the group the way the rest of the row does, such as "since you resolved it 3 minutes ago", and switches to a date after 7 days. Hover for the exact time.
+- A resolved group that kept getting other reports now says "N reports on other questions since" instead of "This project sent N other reports in that time".
+- A REST report or MCP tool call with a field of the wrong type now says what the field takes: `tags must be a list of strings`, `metadata must be an object`, or `<field> must be a string`, for example `previous_answer must be a string`. Before, these said `Invalid value`. The field, the code and the response shape are unchanged.
+- After **Create token**, the whole secret shows in a read-only field that selects all of it when you click in, next to **Copy token**. The token table still shows only the prefix.
+
+### Upgrade
+
+A wrong-type field error now has a different `message`, so match on its `code` (`list_type`, `dict_type` or `string_type`), which is unchanged. Strict clients that reject unknown fields need to allow `reopened.answer_changed` in the admin group list and detail.
 
 ## 0.6.2 — 2026-12-19
 

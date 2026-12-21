@@ -90,7 +90,7 @@ Errors use one envelope:
 {"error":{"code":"validation_error","message":"Invalid request","details":{"fields":[{"field":"question","code":"string_too_short","message":"Invalid value"}]},"request_id":"..."}}
 ```
 
-A required field that is missing has `"code":"missing"` and the message `<field> is required`, for example `question is required`. Other field errors say `Invalid value`.
+A required field that is missing has `"code":"missing"` and the message `<field> is required`, for example `question is required`. A value of the wrong type says what the field takes: `tags must be a list of strings`, `metadata must be an object`, or `<field> must be a string`, for example `previous_answer must be a string`. Other field errors say `Invalid value`. Messages may change between versions; match on `code`.
 
 The `request_id` is also in the `X-Request-ID` response header; include it when you report a problem. Error messages never echo submitted content.
 
