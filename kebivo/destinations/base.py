@@ -14,7 +14,7 @@ from typing import Any, Literal, Protocol
 
 import httpx
 
-from kebivo.destinations.payload import digest_lines
+from kebivo.destinations.payload import digest_lines, digest_silence
 from kebivo.destinations.smtp import SmtpAdapter
 from kebivo.destinations.validation import validate_config
 from kebivo.security.outbound import BlockedDestination, post_pinned
@@ -284,6 +284,10 @@ class SlackAdapter(WebhookAdapter):
             {"type": "header", "text": {"type": "plain_text", "text": _clip(title, 150)}},
             {"type": "context", "elements": [{"type": "plain_text", "text": heading}]},
         ]
+        if silence := digest_silence(message):
+            blocks.append(
+                {"type": "section", "text": {"type": "plain_text", "text": _clip(silence, 3000)}}
+            )
         for item, line in zip(message["top_groups"], lines, strict=True):
             # Questions are user text: plain_text keeps mentions and links inert.
             block: dict[str, Any] = {
@@ -297,7 +301,7 @@ class SlackAdapter(WebhookAdapter):
                     "url": item["url"],
                 }
             blocks.append(block)
-        if not lines:
+        if not lines and not silence:
             blocks.append(
                 {
                     "type": "section",

@@ -174,31 +174,30 @@ def _delivery_summaries(db: Session, ids: list[str]) -> dict[str, dict[str, int]
 def _latest_answers(db: Session, ids: list[str]) -> dict[str, str]:
     """Excerpt of the newest bot answer (``previous_answer``) reported in each group.
 
-    One windowed statement per page; only the first 281 characters leave SQLite.
+    One ``LIMIT 1`` lookup per group on the page, served by the members' (group, added_at)
+    index; only the first 281 characters leave SQLite.
     """
     if not ids:
         return {}
-    ranked = (
-        select(
-            FeedbackGroupMember.group_id,
-            func.substr(FeedbackEvent.previous_answer, 1, 281).label("answer"),
-            func.row_number()
-            .over(
-                partition_by=FeedbackGroupMember.group_id,
-                order_by=(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc()),
-            )
-            .label("rank"),
-        )
-        .join(FeedbackEvent, FeedbackEvent.id == FeedbackGroupMember.event_id)
+    newest = (
+        select(func.substr(FeedbackEvent.previous_answer, 1, 281))
+        .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
         .where(
-            FeedbackGroupMember.group_id.in_(ids),
+            FeedbackGroupMember.group_id == FeedbackGroup.id,
             FeedbackEvent.previous_answer.is_not(None),
             FeedbackEvent.previous_answer != "",
         )
-        .subquery()
+        .order_by(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc())
+        .limit(1)
+        .correlate(FeedbackGroup)
+        .scalar_subquery()
     )
-    rows = db.execute(select(ranked.c.group_id, ranked.c.answer).where(ranked.c.rank == 1))
-    return {cast(str, group_id): _excerpt(cast(str, answer)) for group_id, answer in rows}
+    rows = db.execute(select(FeedbackGroup.id, newest).where(FeedbackGroup.id.in_(ids)))
+    return {
+        cast(str, group_id): _excerpt(cast(str, answer))
+        for group_id, answer in rows
+        if answer is not None
+    }
 
 
 def _row(
@@ -247,7 +246,7 @@ def _excerpt(text: str, limit: int = 280) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, Any] | None:
+def _reopening_event(db: Session, group_id: str, since: datetime) -> FeedbackEvent | None:
     """The newest report that reopened the group, wherever it falls in the occurrence pages."""
     # CROSS JOIN keeps indexed target history outermost, with one member lookup per event.
     opener_id = db.scalar(
@@ -263,7 +262,10 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
         ).bindparams(bindparam("since", type_=DateTime(timezone=True))),
         {"group_id": group_id, "since": since},
     )
-    event = db.get(FeedbackEvent, opener_id) if opener_id else None
+    return db.get(FeedbackEvent, opener_id) if opener_id else None
+
+
+def _reopening_report(event: FeedbackEvent | None) -> dict[str, Any] | None:
     if event is None:
         return None
     return {
@@ -274,6 +276,40 @@ def _reopening_report(db: Session, group_id: str, since: datetime) -> dict[str, 
         else None,
         "received_at": _iso_utc(event.created_at),
     }
+
+
+# Curly, straight and other quote marks all compare as one.
+_QUOTES = str.maketrans(
+    dict.fromkeys("'\"`\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u00ab\u00bb", '"')
+)
+
+
+def _answer_key(answer: str) -> str:
+    return " ".join(answer.translate(_QUOTES).casefold().split())
+
+
+def _answer_changed(
+    db: Session, group_id: str, resolved_on: datetime, opener: FeedbackEvent | None
+) -> bool | None:
+    """Whether ``opener``, the report that reopened the group, got a different answer from
+    the bot than the last report before the resolve. None unless both sent
+    ``previous_answer``."""
+    if opener is None or not opener.previous_answer:
+        return None
+    before = db.scalar(
+        select(FeedbackEvent.previous_answer)
+        .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
+        .where(
+            FeedbackGroupMember.group_id == group_id,
+            FeedbackGroupMember.added_at < resolved_on,
+            ~is_test_event(),
+        )
+        .order_by(FeedbackGroupMember.added_at.desc(), FeedbackGroupMember.event_id.desc())
+        .limit(1)
+    )
+    if not before:
+        return None
+    return _answer_key(before) != _answer_key(opener.previous_answer)
 
 
 # Each word search costs tens of ms on a large project, so the inbox list runs at most this
@@ -362,8 +398,11 @@ def _reports_since_resolved(
     return result
 
 
-def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, Any]]:
-    """Whether a resolved group stayed quiet, and what the administrator changed."""
+def _follow_up(
+    db: Session, groups: list[FeedbackGroup], *, with_report: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Whether a resolved group stayed quiet, and what the administrator changed.
+    ``with_report`` adds the report that reopened each group, as the detail page shows."""
     result: dict[str, dict[str, Any]] = {
         group.id: {
             "resolved_at": _iso_utc(group.resolved_at) if group.resolved_at else None,
@@ -416,11 +455,20 @@ def _follow_up(db: Session, groups: list[FeedbackGroup]) -> dict[str, dict[str, 
                 FeedbackGroupMember.added_at >= since[group.id],
             )
         )
-        result[group.id]["reopened"] = {
+        opener = (
+            _reopening_event(db, group.id, since[group.id]) if resolved_on or with_report else None
+        )
+        reopened_row: dict[str, Any] = {
             "reopened_at": _iso_utc(reopened_at),
             "resolved_at": _iso_utc(resolved_on) if resolved_on else None,
             "new_occurrences": new or 0,
+            "answer_changed": _answer_changed(db, group.id, resolved_on, opener)
+            if resolved_on
+            else None,
         }
+        if with_report:
+            reopened_row["report"] = _reopening_report(opener)
+        result[group.id]["reopened"] = reopened_row
     resolved_ids = [group.id for group in candidates if group.status == "resolved"]
     if resolved_ids:
         # A resolved group only gains later reports by an administrator merge (a matching
@@ -798,12 +846,8 @@ def install_admin_group_routes(app: Any) -> None:
         event = db.get(FeedbackEvent, group.representative_event_id)
         assert project is not None and event is not None
         tags = _tag_rows(db, [group.id])[group.id]
-        follow_up = _follow_up(db, [group])[group.id]
-        if follow_up["reopened"] is not None:
-            reopened = follow_up["reopened"]
-            since = datetime.fromisoformat(reopened["resolved_at"] or reopened["reopened_at"])
-            reopened["report"] = _reopening_report(db, group.id, since)
-        elif group.status == "resolved":
+        follow_up = _follow_up(db, [group], with_report=True)[group.id]
+        if follow_up["reopened"] is None and group.status == "resolved":
             follow_up["reports_since_resolved"] = _reports_since_resolved(db, [(group, project)])[
                 group.id
             ]

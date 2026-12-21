@@ -17,12 +17,12 @@ For developers who built their own support or docs chatbot. Your app reports eac
 [![Container image](https://img.shields.io/badge/image-ghcr.io%2Focnai%2Fkebivo-2496ED?logo=docker&logoColor=white)](https://github.com/OCNAI/kebivo/pkgs/container/kebivo)
 [![Kebivo MCP server on Glama](https://glama.ai/mcp/servers/OCNAI/kebivo/badges/score.svg)](https://glama.ai/mcp/servers/OCNAI/kebivo)
 
-> **Status: 0.6.2.** Run the published image `ghcr.io/ocnai/kebivo:0.6.2` (`linux/amd64`, `linux/arm64`) or build it from this repository. Licensed under [Apache-2.0](LICENSE).
+> **Status: 0.7.0.** Run the published image `ghcr.io/ocnai/kebivo:0.7.0` (`linux/amd64`, `linux/arm64`) or build it from this repository. Licensed under [Apache-2.0](LICENSE).
 
 Try it with Docker and a free port 8000:
 
 ```sh
-docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.2
+docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.7.0
 ```
 
 Open the `Kebivo setup:` link printed in the terminal, create your administrator, and keep **Start with sample data** selected to see a filled inbox. The link expires after 60 minutes; restart for a new one. The named volume holds the generated keys as well as the database; see [key custody](docs/self-hosting.md#secrets-and-what-to-protect) before using real credentials.
@@ -60,8 +60,9 @@ When your chatbot cannot answer, you may never see the question. The same questi
 - Triage reports in the inbox with search, filters, statuses, notes, tags, merge, split and deletion. Each group has a full history. When the report sent `previous_answer`, its inbox row shows what your bot answered ("Bot said: …"), so a thumbs-down stands out from a plain miss.
 - After you resolve a group, the inbox shows whether it stayed quiet or came back (**Reopened**, with the occurrences since). An optional note records what you changed, and the dashboard counts groups resolved and reopened in the last 7 days. A resolved question that comes back in other words opens a new group. If the two share a less common word, the new group's page points to the resolved one, and **Review** opens the merge. Nothing reopens on its own.
 - Each project shows when its last real report arrived (test events don't count). A resolved group says whether the project kept reporting since, so you can tell a fix that held from a bot that stopped reporting. Tokens show a warning in their last 7 days.
-- Any webhook, Slack or email destination can send a weekly digest instead of separate messages: the top five open groups and how many were resolved and reopened. A week with nothing to report sends nothing.
+- Any webhook, Slack or email destination can send a weekly digest instead of separate messages: the top five open groups, how many were resolved and reopened, and when a project that was reporting has gone quiet. A week with nothing to report sends nothing.
 - A separate read-only `gaps:read` token can list open gaps over REST (`GET /api/v1/groups`) or the MCP tool `list_open_gaps`. It returns only the question, count, dates, tags and status.
+- Import the misses already in your logs with `python -m kebivo.cli import`. Each report keeps its real date and nobody gets an alert. `--dry-run` lists your most repeated questions before anything is written. See [import](docs/import.md).
 - Run one container with one SQLite file. Startup migrations, online backup and checked restore, retention (on by default), JSON Lines export, and health checks are included.
 
 ## Screenshots
@@ -92,7 +93,7 @@ You need Docker, Python 3 and a free port 8000. No account, cloud service or API
 **1. Start Kebivo.** Skip this step if you ran the command above. Keep the terminal open for the one-time setup link.
 
 ```sh
-docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.6.2
+docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.7.0
 ```
 
 Open the printed `Kebivo setup:` link, create an administrator with a password of at least 12 characters, and keep **Start with sample data** selected to see a filled inbox. If you mapped another host port, change `8000` in the link. The sample-data banner lets you remove the examples later.
@@ -229,7 +230,7 @@ Framework tutorials are in the [website Guides](https://kebivo.com/guides/). Run
 | [Routing](docs/routing.md) and [destinations](docs/destinations.md) | Rules, fallback, webhooks, signatures, SMTP |
 | [Deduplication](docs/deduplication.md) and [LLM providers](docs/llm-providers.md) | Exact grouping, LLM judge and embeddings, providers, privacy |
 | [Feedback management](docs/feedback-management.md) | Groups, search syntax, statuses, merge, split, deletion |
-| [Retention](docs/retention.md) and [export](docs/export.md) | Automatic deletion, JSON Lines export |
+| [Retention](docs/retention.md), [export](docs/export.md) and [import](docs/import.md) | Automatic deletion, JSON Lines export, importing existing reports |
 | [Releasing](docs/releasing.md) | Versioning, image labels, release and upgrade checks |
 | [Third-party licenses](docs/licenses.md) | Inventory of shipped dependencies |
 | [Changelog](CHANGELOG.md) | User-visible changes per version |

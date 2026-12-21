@@ -61,6 +61,7 @@ The total HTTP request body limit is 131,072 bytes.
 | `correction` | — | Required | 1–20,000 characters; proposed answer or correction for review. |
 | `context` | Optional | — | Up to 4,000 characters of relevant context. |
 | `previous_answer` | Optional | Optional | Up to 10,000 characters; the prior answer, if any. |
+| `metadata` | Optional | Optional | JSON object, at most 8,192 bytes serialized and 8 levels deep. |
 | `source_reference` | — | Optional | Up to 2,000 characters; source supplied with the correction. |
 | `tags` | Optional | Optional | Up to 20 strings; each display name and normalized tag must be 1–64 characters. Tags are normalized and deduplicated. |
 | `source_event_id` | Optional | Optional | Up to 256 characters; caller's source event identifier. |
@@ -174,6 +175,8 @@ their protocol-native shapes. A validation tool result, for example, has
 `{"error":{"code":"validation_error","fields":[{"field":"question","code":"...","message":"Invalid value"}]}}`.
 A missing required argument has `"code":"missing"` and the message
 `question is required`; an argument the tool doesn't take says `Unknown field`.
+An argument of the wrong type says what it takes: `tags must be a list of strings`,
+or `<field> must be a string`, for example `previous_answer must be a string`.
 The server logs request metadata and error types, never token values, tool
 arguments, question or correction content, or response bodies. Treat the local
 database and any upstream proxy logs according to your own privacy policy.

@@ -1,6 +1,6 @@
 [project]
 name = "kebivo"
-version = "0.6.2"
+version = "0.7.0"
 description = "Kebivo self-hosted knowledge feedback router"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -9,25 +9,25 @@ dependencies = [
   "alembic==1.20.1",
   "argon2-cffi==23.1.0",
   "cryptography==50.0.2",
-  "fastapi==0.166.0",
+  "fastapi==0.168.1",
   "httpx==0.29.0",
   "mcp==2.3.0",
   # Floor for GHSA-mf5v-w3w3-f6cg; mcp and fastapi pull it in unpinned.
   "opentelemetry-api>=1.45.2",
   "sqlalchemy==2.1.10",
   "starlette==1.10.0",
-  "uvicorn[standard]==0.56.0",
+  "uvicorn[standard]==0.58.0",
 ]
 
 [project.optional-dependencies]
 dev = [
   "aiosmtpd==1.4.6",
-  "langchain-core==1.9.2",
+  "langchain-core==1.9.5",
   "kebivo-client",
   "mypy==1.20.2",
   "pytest==9.2.0",
   "pytest-xdist==3.9.0",
-  "ruff==0.17.6",
+  "ruff==0.17.7",
 ]
 
 [build-system]

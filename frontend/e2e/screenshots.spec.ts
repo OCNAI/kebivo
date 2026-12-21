@@ -136,6 +136,12 @@ test('03 group detail', async () => {
   await shot('03-group-detail.png', undefined, true);
 });
 
+test('03 reopened answer', async () => {
+  await page.goto(`/inbox/groups/${data.shippingGroupId}`);
+  await expect(page.getByText('Same answer as before you resolved it.')).toBeVisible();
+  await shot('03-reopened-answer.png', undefined, true);
+});
+
 test('04 connect panel', async () => {
   await openProject('Support Assistant');
   await page.getByRole('tab', { name: 'cURL' }).click();

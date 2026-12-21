@@ -199,7 +199,7 @@ def install_admin_feedback_routes(app: Any) -> None:
                 raise HTTPException(status_code=422, detail="Invalid event type")
             statement = statement.where(FeedbackEvent.event_type == event_type)
         if submitted_via is not None:
-            if submitted_via not in {"rest", "mcp"}:
+            if submitted_via not in {"rest", "mcp", "import"}:
                 raise HTTPException(status_code=422, detail="Invalid submission channel")
             statement = statement.where(FeedbackEvent.submitted_via == submitted_via)
         if cursor is not None:

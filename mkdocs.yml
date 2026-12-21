@@ -58,5 +58,6 @@ nav:
       - Feedback management: feedback-management.md
       - Retention: retention.md
       - Export: export.md
+      - Import: import.md
   - Releasing: releasing.md
   - Licenses: licenses.md

@@ -1,20 +1,20 @@
 """The inbox list stays fast on a large project while it counts reworded returns.
 
-The count assertion is the real guard: at most ``LIST_SEARCHED_ROWS`` searches a page. The time
-bound is loose so a slow runner's cold start passes; it only catches a return to seconds a row.
+The count and search-call assertions guard the per-page search bound without depending on load.
 ``test_reworded_return`` checks that the list uses the unscoped search.
 """
 
 import random
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from sqlalchemy import text
 
 from kebivo.admin_groups import LIST_SEARCHED_ROWS
+from kebivo.dedup.semantic import returned_since_resolved
 from kebivo.tests.test_reworded_return import setup
 
 REPORTS = 20_000
@@ -79,9 +79,10 @@ def _seed(app: FastAPI, project_id: str) -> None:
 def test_inbox_list_with_resolved_rows_is_fast_on_a_large_project(tmp_path: Path) -> None:
     client, app, project, _ = setup(tmp_path)
     _seed(app, project["id"])
-    started = time.perf_counter()
-    response = client.get("/api/v1/admin/groups", params={"status": "resolved", "limit": 100})
-    elapsed = time.perf_counter() - started
+    with patch(
+        "kebivo.admin_groups.returned_since_resolved", wraps=returned_since_resolved
+    ) as search:
+        response = client.get("/api/v1/admin/groups", params={"status": "resolved", "limit": 100})
 
     assert response.status_code == 200
     rows = response.json()["items"]
@@ -90,5 +91,5 @@ def test_inbox_list_with_resolved_rows_is_fast_on_a_large_project(tmp_path: Path
     counted = [row["similar_since_resolved"] for row in rows if "similar_since_resolved" in row]
     assert len(counted) == LIST_SEARCHED_ROWS and all(count >= 1 for count in counted)
     assert all("similar_since_resolved" in row for row in rows[:LIST_SEARCHED_ROWS])
-    assert elapsed < 5, f"inbox list took {elapsed:.2f} s"
+    assert search.call_count == LIST_SEARCHED_ROWS
     app.state.engine.dispose()

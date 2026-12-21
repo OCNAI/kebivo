@@ -98,7 +98,12 @@ async def _exercise(
                     "submit_knowledge_correction",
                 }
                 result = await session.call_tool(
-                    "report_knowledge_gap", {"question": "VPN procedure?", "tags": ["IT"]}
+                    "report_knowledge_gap",
+                    {
+                        "question": "VPN procedure?",
+                        "tags": ["IT"],
+                        "metadata": {"department": "IT"},
+                    },
                 )
                 assert result.structured_content["status"] == "accepted"
                 assert result.content[0].type == "text"
@@ -107,11 +112,20 @@ async def _exercise(
                 with app.state.session_factory() as db:
                     event = db.get(FeedbackEvent, event_id)
                     assert event is not None and event.submitted_via == "mcp"
+                    assert json.loads(event.metadata_json) == {"department": "IT"}
                 correction = await session.call_tool(
                     "submit_knowledge_correction",
-                    {"question": "Warranty?", "correction": "36 months"},
+                    {
+                        "question": "Warranty?",
+                        "correction": "36 months",
+                        "metadata": {"source": "policy"},
+                    },
                 )
                 assert correction.structured_content["verification_status"] == "unverified"
+                with app.state.session_factory() as db:
+                    corrected = db.get(FeedbackEvent, correction.structured_content["event_id"])
+                    assert corrected is not None
+                    assert json.loads(corrected.metadata_json) == {"source": "policy"}
                 accepted_counts = _counts(app)
                 invalid = await session.call_tool("report_knowledge_gap", {"question": ""})
                 assert (
@@ -125,11 +139,11 @@ async def _exercise(
                     {"field": "question", "code": "missing", "message": "question is required"}
                 ]
                 unknown = await session.call_tool(
-                    "report_knowledge_gap", {"question": "x", "metadata": {"a": 1}}
+                    "report_knowledge_gap", {"question": "x", "unknown": {"a": 1}}
                 )
                 assert (
                     unknown.is_error
-                    and unknown.structured_content["error"]["fields"][0]["field"] == "metadata"
+                    and unknown.structured_content["error"]["fields"][0]["field"] == "unknown"
                 )
                 assert _counts(app) == accepted_counts
                 for field, value in (
@@ -651,4 +665,40 @@ def test_unexpected_error_and_logs_hide_values(
     assert marker not in captured
     assert both not in captured
     assert "private-exception-marker" not in captured
+    assert _counts(app) == before
+
+
+def test_wrong_type_says_what_the_argument_takes(
+    running: tuple[str, Any, dict[str, Any], str, str],
+) -> None:
+    url, app, _, _, both = running
+    before = _counts(app)
+    cases: list[tuple[dict[str, Any], str, str]] = [
+        ({"question": "q", "tags": "billing"}, "tags", "list_type"),
+        ({"question": "q", "tags": [1]}, "tags", "string_type"),
+        ({"question": "q", "metadata": "plan=pro"}, "metadata", "dict_type"),
+        ({"question": "q", "previous_answer": 7}, "previous_answer", "string_type"),
+        ({"question": 7}, "question", "string_type"),
+    ]
+
+    async def submit() -> list[Any]:
+        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {both}"}) as http:
+            async with streamable_http_client(
+                url + "/mcp", http_client=http, terminate_on_close=False
+            ) as streams:
+                async with ClientSession(*streams[:2]) as session:
+                    await session.discover()
+                    return [await session.call_tool(GAP, arguments) for arguments, *_ in cases]
+
+    messages = {
+        "tags": "tags must be a list of strings",
+        "metadata": "metadata must be an object",
+        "previous_answer": "previous_answer must be a string",
+        "question": "question must be a string",
+    }
+    for result, (_, field, code) in zip(asyncio.run(submit()), cases, strict=True):
+        assert result.is_error
+        assert result.structured_content["error"]["fields"] == [
+            {"field": field, "code": code, "message": messages[field]}
+        ]
     assert _counts(app) == before

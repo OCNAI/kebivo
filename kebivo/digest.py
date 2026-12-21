@@ -4,7 +4,9 @@ The worker checks once a minute. Each digest destination stores the latest slot 
 handled; a slot is handled in one write transaction that also inserts its delivery rows,
 so a missed slot is sent once on the next start and never twice. After an outage that
 spans several slots, one digest covers everything since the last handled slot, capped
-at MAX_CATCH_UP, instead of one digest per missed week.
+at MAX_CATCH_UP, instead of one digest per missed week. A project that reported to the
+destination in the SILENCE_WINDOW before the period but not at all in it gets a digest
+that says so, until its last report is more than SILENCE_WINDOW older than the period start.
 """
 
 from collections.abc import Iterable
@@ -15,10 +17,12 @@ from uuid import uuid4
 from sqlalchemy import CursorResult, select, text
 from sqlalchemy.orm import Session
 
+from kebivo.feedback.groups import TEST_EVENT_TAG
 from kebivo.models import Delivery, Destination, Project, now_utc
 
 PERIOD = timedelta(days=7)
 MAX_CATCH_UP = timedelta(days=28)
+SILENCE_WINDOW = timedelta(days=28)
 TOP_GROUPS = 5
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -42,6 +46,12 @@ def latest_slot(now: datetime, weekday: int, hour: int) -> datetime:
 def period_start(slot: datetime, span: timedelta = PERIOD) -> datetime:
     local = slot.replace(tzinfo=UTC).astimezone().replace(tzinfo=None) - span
     return _naive(local.astimezone())
+
+
+# Events sent with "Send test event" carry this tag, and imports are old history rather
+# than the app reporting; neither counts as a report.
+_REAL = """e.submitted_via<>'import' AND NOT EXISTS (SELECT 1 FROM feedback_event_tags et
+    JOIN tags t ON t.id=et.tag_id WHERE et.event_id=e.id AND t.slug=:test_tag)"""
 
 
 def _iso(value: datetime) -> str:
@@ -81,17 +91,46 @@ def _summary(
             FROM feedback_groups g JOIN feedback_group_history h ON h.group_id=g.id
             WHERE g.project_id=:project AND h.action='status_changed'
               AND h.created_at >= :start AND h.created_at < :end
+              AND json_extract(h.details_json, '$.source') IS NOT 'import'
               AND EXISTS (SELECT 1 FROM feedback_group_members gm
                   JOIN routing_matches m ON m.event_id=gm.event_id
                   WHERE gm.group_id=g.id AND m.destination_id=:destination
                     AND m.outcome='digest_queued')"""),
         params,
     ).one()
-    return {"groups": groups, "resolved": changes[0] or 0, "reopened": changes[1] or 0}
+    # A project whose reporting broke looks like a quiet week, so say when it last reported.
+    # Only if it reported to this destination in the window before the period: after that
+    # long without reports it is dropped instead of being repeated every week.
+    silent = db.execute(
+        text(f"""SELECT last FROM (SELECT MAX(e.created_at) AS last FROM feedback_events e
+                WHERE e.project_id=:project AND e.created_at < :end AND {_REAL})
+            WHERE last >= :before AND last < :start
+              AND EXISTS (SELECT 1 FROM feedback_events e
+                  JOIN routing_matches m ON m.event_id=e.id
+                  WHERE e.project_id=:project AND e.created_at >= :before
+                    AND e.created_at < :start AND m.destination_id=:destination
+                    AND m.outcome='digest_queued' AND {_REAL})"""),
+        {
+            **params,
+            "before": (start - SILENCE_WINDOW).isoformat(sep=" "),
+            "test_tag": TEST_EVENT_TAG,
+        },
+    ).scalar()
+    return {
+        "groups": groups,
+        "resolved": changes[0] or 0,
+        "reopened": changes[1] or 0,
+        "no_reports_since": _naive(datetime.fromisoformat(str(silent))) if silent else None,
+    }
 
 
 def _empty(summary: dict[str, Any]) -> bool:
-    return not summary["groups"] and not summary["resolved"] and not summary["reopened"]
+    return not (
+        summary["groups"]
+        or summary["resolved"]
+        or summary["reopened"]
+        or summary["no_reports_since"]
+    )
 
 
 def queue_due(db: Session, now: datetime | None = None) -> int:
@@ -115,21 +154,23 @@ def queue_due(db: Session, now: datetime | None = None) -> int:
             continue
         # Normally the previous slot; after a longer outage the whole missed span.
         start = max(_naive(checked), period_start(slot, MAX_CATCH_UP))
-        # Projects with routed events in the period, plus projects whose groups were routed
-        # here before and only changed status in it. Projects that never routed to this
-        # destination are left out, so the write lock is not held to summarize them.
+        # Projects with routed events in the period or the silence window before it (they may
+        # have stopped reporting), plus projects whose groups were routed here before and only
+        # changed status in it. Projects that never routed to this destination are left out,
+        # so the write lock is not held to summarize them.
         projects: Iterable[str] = db.execute(
             text("""SELECT p.id FROM routing_matches m
                 JOIN feedback_events e ON e.id=m.event_id
                 JOIN projects p ON p.id=e.project_id
                 WHERE m.destination_id=:destination AND m.outcome='digest_queued'
-                  AND e.created_at >= :start AND e.created_at < :end
+                  AND e.created_at >= :before AND e.created_at < :end
                   AND p.is_sample=0
                 UNION
                 SELECT p.id FROM projects p JOIN feedback_groups g ON g.project_id=p.id
                 WHERE p.is_sample=0 AND EXISTS (SELECT 1 FROM feedback_group_history h
                     WHERE h.group_id=g.id AND h.action='status_changed'
-                      AND h.created_at >= :start AND h.created_at < :end)
+                      AND h.created_at >= :start AND h.created_at < :end
+                      AND json_extract(h.details_json, '$.source') IS NOT 'import')
                   AND EXISTS (SELECT 1 FROM feedback_group_members gm
                     JOIN routing_matches m ON m.event_id=gm.event_id
                     WHERE gm.group_id=g.id AND m.destination_id=:destination
@@ -137,6 +178,7 @@ def queue_due(db: Session, now: datetime | None = None) -> int:
                 ORDER BY 1"""),
             {
                 "destination": destination.id,
+                "before": (start - SILENCE_WINDOW).isoformat(sep=" "),
                 "start": start.isoformat(sep=" "),
                 "end": slot.isoformat(sep=" "),
             },
@@ -193,6 +235,7 @@ def payload(
         open_group_count=len(summary["groups"]),
         resolved=summary["resolved"],
         reopened=summary["reopened"],
+        no_reports_since=summary["no_reports_since"],
         test=test,
     )
 
@@ -208,10 +251,11 @@ def digest_message(
     open_group_count: int,
     resolved: int,
     reopened: int,
+    no_reports_since: datetime | None = None,
     test: bool = False,
 ) -> dict[str, Any]:
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "delivery_id": delivery_id,
         "event_type": "weekly_digest",
         "project": {"id": project_id, "name": project_name},
@@ -220,6 +264,7 @@ def digest_message(
         "open_group_count": open_group_count,
         "resolved_count": resolved,
         "reopened_count": reopened,
+        "no_reports_since": _iso(no_reports_since) if no_reports_since else None,
         "test": test,
     }
 
