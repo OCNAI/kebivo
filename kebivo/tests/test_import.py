@@ -261,6 +261,38 @@ def test_import_never_reopens_a_group_resolved_after_the_report(tmp_path: Path) 
         assert check_integrity(db) == []
 
 
+def test_imports_are_not_the_app_reporting(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    earlier = (NOW - timedelta(days=3)).isoformat()
+    _import(app, project["id"], _lines({"question": "Reset 2FA?", "occurred_at": earlier}))
+    group_id = client.get("/api/v1/admin/groups", params={"project_id": project["id"]}).json()[
+        "items"
+    ][0]["id"]
+    _resolve(client, group_id)
+    path = f"/api/v1/admin/groups/{group_id}"
+    resolved = {"project_id": project["id"], "status": "resolved"}
+
+    def since_resolved() -> tuple[int, int]:
+        rows = client.get("/api/v1/admin/groups", params=resolved).json()["items"]
+        return (
+            client.get(path).json()["reports_since_resolved"],
+            {row["id"]: row["reports_since_resolved"] for row in rows}[group_id],
+        )
+
+    # Undated, so it is stamped now: after the resolve.
+    assert _import(app, project["id"], _lines({"question": "Change my email?"})).reports == 1
+    assert since_resolved() == (0, 0)
+    assert client.get("/api/v1/admin/star-prompt").json() == {"show": False}
+    # Still the admin's own data, so sample data can step aside.
+    assert client.get("/api/v1/admin/sample-data").json()["has_real_events"] is True
+
+    assert post(
+        client, token, {"event_type": "knowledge_gap", "question": "Delete my account?"}
+    ).is_success
+    assert since_resolved() == (1, 1)
+    assert client.get("/api/v1/admin/star-prompt").json() == {"show": True}
+
+
 def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     assert post(client, token, {"event_type": "knowledge_gap", "question": "Old one"}).is_success
@@ -294,6 +326,8 @@ def test_invalid_lines_are_reported_and_valid_lines_kept(tmp_path: Path) -> None
         b'{"previous_answer": "no question"}',
         b'{"question": "Typo", "questoin": "x"}',
         json.dumps({"question": "Later", "occurred_at": tomorrow}).encode(),
+        b'{"question": "Too early", "occurred_at": "0001-01-01T00:00:00+05:00"}',
+        b'{"question": "Too late", "occurred_at": "9999-12-31T23:59:59-05:00"}',
         b'{"question": "Fix", "event_type": "knowledge_correction", "correction": "Do X"}',
         b'{"question": "Also fine", "source_reference": "https://docs.example.test/a"}',
     ]
@@ -301,9 +335,10 @@ def test_invalid_lines_are_reported_and_valid_lines_kept(tmp_path: Path) -> None
     summary = _import(app, "alpha", lines)
 
     assert summary.reports == 3
-    assert [line for line, _ in summary.invalid] == [2, 4, 5, 6]
+    assert [line for line, _ in summary.invalid] == [2, 4, 5, 6, 7, 8]
     assert "question" in dict(summary.invalid)[4]
     assert "future" in dict(summary.invalid)[6]
+    assert dict(summary.invalid)[7] == dict(summary.invalid)[8] == "occurred_at out of range"
     with app.state.session_factory() as db:
         assert check_integrity(db) == []
         tags = db.execute(

@@ -34,7 +34,7 @@ JSON Lines: one JSON object per line, UTF-8. Blank lines are skipped.
 | Field | Required | Notes |
 | --- | --- | --- |
 | `question` | Yes | What the user asked, up to 10,000 characters. |
-| `occurred_at` | No | When it happened, ISO 8601. A time without a zone is read as UTC. Defaults to now. A future time is invalid. |
+| `occurred_at` | No | When it happened, ISO 8601. A time without a zone is read as UTC. Defaults to now. A future time, or one that falls outside years 1–9999 once converted to UTC, is invalid. |
 | `previous_answer` | No | What your bot answered. The inbox shows it as "Bot said: …". |
 | `tags` | No | Up to 20 tags, as in a REST report. |
 | `event_type` | No | `knowledge_gap` (default) or `knowledge_correction`. A correction also needs `correction`; historical corrections can be imported even when live correction intake is disabled. |
@@ -52,7 +52,7 @@ Lines from a Kebivo [export](export.md) are accepted as they are. Their `created
 - **Resolved groups.** A report that happened before its group was resolved just adds to the count. A report that happened after reopens the group, as a new report would, but without an alert. The reopen is dated to that report.
 - **Retention.** Reports older than the feedback retention cutoff (`FEEDBACK_RETENTION_DAYS`, 180 days by default) are skipped and counted. They would be deleted by the next retention run anyway.
 - **Tags.** The project's default tags are added, as for a REST report. The tag `kebivo-test` is dropped: only **Send test event** can mark a report as a test.
-- **Marking.** Imported reports have `submitted_via` `import`, in the admin API, the group page ("Reported via import") and the export. An audit entry `project.imported` records the counts. Imports don't count as your app reporting: the dashboard's **Last real report** and the first-report check ignore them.
+- **Marking.** Imported reports have `submitted_via` `import`, in the admin API, the group page ("Reported via import") and the export. An audit entry `project.imported` records the counts. Imports don't count as your app reporting: the dashboard's **Last real report**, the first-report check, a resolved group's count of reports since the resolve and the GitHub star prompt ignore them.
 
 ## Invalid lines
 
