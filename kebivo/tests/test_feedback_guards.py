@@ -190,6 +190,15 @@ def test_feedback_media_guard(tmp_path: Path, headers: dict[str, str]) -> None:
     assert response.json()["error"]["code"] == "unsupported_media_type"
 
 
+@pytest.mark.parametrize("content_type", [None, "", "   "])
+def test_feedback_missing_content_type_message(tmp_path: Path, content_type: str | None) -> None:
+    headers = {} if content_type is None else {"Content-Type": content_type}
+    with TestClient(app_with_feedback(tmp_path)) as client:
+        response = client.post("/api/v1/feedback", content=b"{}", headers=headers)
+    assert response.status_code == 415
+    assert response.json()["error"]["message"] == "JSON content type required"
+
+
 def test_rate_limit_and_trusted_proxy_rule(tmp_path: Path) -> None:
     app = app_with_feedback(tmp_path, ip_limit=2, token_limit=1)
     app.state.feedback_limiter = FixedWindowLimiter(clock=lambda: 59.999)

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Feedback POSTs with a missing, empty, or whitespace-only `Content-Type` now return `415 unsupported_media_type` instead of a server error.
 - Unknown `/api` paths now return JSON `404 not_found` for POST, DELETE and other methods, as they already did for GET. Wrong-method requests to existing API paths include the allowed methods in the `Allow` header of the `405` response.
 
 ## 0.7.1 — 2026-12-22

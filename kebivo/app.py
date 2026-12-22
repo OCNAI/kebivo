@@ -450,6 +450,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             404, "not_found", "Not Found", getattr(request.state, "request_id", None)
         )
 
+    # Register all /api routes before this catchall, or it will shadow them.
     api_routes = tuple(app.router.routes)
     api_methods = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT")
 
