@@ -57,7 +57,9 @@ class FeedbackBodyGuard:
             content_type = headers.get(b"content-type", b"").decode("latin-1").lower()
         parts = [part.strip() for part in content_type.split(";")] if content_type else []
         if content_type is not None and (
-            parts[0] != "application/json" or any(part != "charset=utf-8" for part in parts[1:])
+            not parts
+            or parts[0] != "application/json"
+            or any(part != "charset=utf-8" for part in parts[1:])
         ):
             await error_response(
                 415, "unsupported_media_type", "JSON content type required", request_id

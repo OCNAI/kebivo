@@ -247,6 +247,17 @@ def test_reserved_namespaces_have_no_business_routes() -> None:
     assert "/api/v1/anything" not in paths
 
 
+def test_api_routes_precede_catchall() -> None:
+    routes = create_app(Settings("test", "test", None, ":memory:")).router.routes
+    fallback = max(
+        i for i, route in enumerate(routes) if getattr(route, "name", None) == "unknown_api"
+    )
+    assert all(
+        (path := getattr(route, "path", None)) is not None and not path.startswith("/api")
+        for route in routes[fallback + 1 :]
+    )
+
+
 def test_static_ui_and_dashboard_fallback_keep_api_404_json(tmp_path: Path) -> None:
     dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     index = dist / "index.html"
