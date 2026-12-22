@@ -9,7 +9,7 @@ Kebivo is a self-hosted inbox for questions your chatbot couldn't answer. Your a
 
 Kebivo does not answer questions or edit your knowledge base.
 
-**New in 0.6.2:** a missing field or a full disk now says what to fix, and a resolved inbox row shows when a reworded repeat may have come in. See the [0.6.2 release notes](https://github.com/OCNAI/kebivo/releases/tag/v0.6.2).
+**New in 0.7.0:** load the misses already in your logs with import, see whether a reopened question gets the same answer, and catch a project whose weekly reporting went quiet. See the [0.7.0 release notes](https://github.com/OCNAI/kebivo/releases/tag/v0.7.0).
 
 Use these pages for setup, integration and operations. Tutorials and framework guides are in the [Kebivo website Guides](website:guides/). The [repository](../README.md) has the source code and runnable examples.
 

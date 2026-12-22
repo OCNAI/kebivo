@@ -5,7 +5,7 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, INTERNAL_LLM, INTERNAL_RECEIVER, resetRece
  * Synthetic data for the README screenshots (docs/images). Everything here is made up:
  * example.org addresses, no real names. Used only by screenshots.spec.ts, on a fresh stack.
  */
-export type Seeded = { supportProjectId: string; failedDeliveryId: string; hrGroupId: string };
+export type Seeded = { supportProjectId: string; failedDeliveryId: string; hrGroupId: string; shippingGroupId: string };
 
 class Admin {
   constructor(private api: APIRequestContext, private csrf: string) {}
@@ -82,7 +82,7 @@ export async function seed(baseURL: string): Promise<Seeded> {
   await send(supportToken, 'How do I connect to the office printer?', ['it', 'printer'], 2);
   await send(supportToken, 'Can I get an invoice in euros?', ['billing']);
   await send(supportToken, 'Is the VPN client available for Linux?', ['it', 'vpn']);
-  await send(supportToken, 'How do I change my shipping address?', []);
+  await submitGap(bare, supportToken, 'How do I change my shipping address?', [], { previous_answer: 'You can update the address from Account settings before the order ships.' });
   await send(supportToken, 'What is the notice period for annual leave?', ['hr']);
   await send(supportToken, 'Which browser versions are supported?', ['it']);
 
@@ -146,5 +146,5 @@ export async function seed(baseURL: string): Promise<Seeded> {
 
   await bare.dispose();
   await api.dispose();
-  return { supportProjectId: support.id, failedDeliveryId: failed.id, hrGroupId: hrGroup.id };
+  return { supportProjectId: support.id, failedDeliveryId: failed.id, hrGroupId: hrGroup.id, shippingGroupId: shipping.id };
 }
