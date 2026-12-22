@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Unknown `/api` paths now return JSON `404 not_found` for POST, DELETE and other methods, as they already did for GET. Wrong-method requests to existing API paths include the allowed methods in the `Allow` header of the `405` response.
+
 ## 0.7.1 — 2026-12-22
 
 Imports you can trust: running one again doesn't add reports twice, and imported lines no longer count as your app reporting.

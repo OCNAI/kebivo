@@ -256,14 +256,31 @@ def test_static_ui_and_dashboard_fallback_keep_api_404_json(tmp_path: Path) -> N
     with TestClient(create_app(Settings("test", "test", None, ":memory:"))) as client:
         root = client.get("/")
         dashboard = client.get("/dashboard/settings")
-        missing_api = client.get("/api/v1/not-implemented")
+        missing_api = [
+            client.request(method, path)
+            for method, path in (
+                ("GET", "/api/v1/not-implemented"),
+                ("POST", "/api/v1/not-implemented"),
+                ("DELETE", "/api/v1/not-implemented"),
+                ("TRACE", "/api/v1/not-implemented"),
+                ("POST", "/api"),
+            )
+        ]
+        wrong_method = client.get("/api/v1/feedback")
+        multi_method = client.delete("/api/v1/projects")
 
     assert root.status_code == dashboard.status_code == 200
     assert "text/html" in dashboard.headers["content-type"]
     assert dashboard.text == root.text
-    assert missing_api.status_code == 404
-    assert missing_api.json()["error"]["code"] == "not_found"
-    assert missing_api.json()["error"]["message"] == "Not Found"
+    for response in missing_api:
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+        assert response.json()["error"]["message"] == "Not Found"
+    assert wrong_method.status_code == 405
+    assert wrong_method.json()["error"]["code"] == "http_405"
+    assert wrong_method.headers["allow"] == "POST"
+    assert multi_method.status_code == 405
+    assert set(multi_method.headers["allow"].split(", ")) == {"GET", "POST"}
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
