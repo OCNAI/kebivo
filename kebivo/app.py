@@ -450,6 +450,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             404, "not_found", "Not Found", getattr(request.state, "request_id", None)
         )
 
+    api_routes = tuple(app.router.routes)
+    api_methods = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT")
+
+    @app.api_route(
+        "/api",
+        methods=list(api_methods),
+        include_in_schema=False,
+    )
+    @app.api_route(
+        "/api/{path:path}",
+        methods=list(api_methods),
+        include_in_schema=False,
+    )
+    def unknown_api(request: Request) -> JSONResponse:
+        allowed = {
+            method
+            for method in api_methods
+            if any(
+                route.matches({**request.scope, "method": method})[0] is Match.FULL
+                for route in api_routes
+            )
+        }
+        if allowed:
+            raise HTTPException(405, headers={"Allow": ", ".join(sorted(allowed))})
+        return error_response(
+            404, "not_found", "Not Found", getattr(request.state, "request_id", None)
+        )
+
     # Serve the built Vite bundle when present (development keeps using Vite's server).
     frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     index_file = frontend_dist / "index.html"
@@ -464,15 +492,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get("/{frontend_path:path}", include_in_schema=False, response_model=None)
         def frontend_fallback(frontend_path: str, request: Request) -> FileResponse | JSONResponse:
-            # Unknown API paths must remain API errors, never receive SPA HTML.
-            if frontend_path == "api" or frontend_path.startswith("api/"):
-                for route in app.router.routes:
-                    match, _ = route.matches(request.scope)
-                    if match is Match.PARTIAL:
-                        raise HTTPException(405)
-                return error_response(
-                    404, "not_found", "Not Found", getattr(request.state, "request_id", None)
-                )
             if frontend_path == "mcp" or frontend_path.startswith("mcp/"):
                 return JSONResponse(status_code=404, content={"detail": "Not Found"})
             if frontend_path.startswith(".well-known/oauth-"):
