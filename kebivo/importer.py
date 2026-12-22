@@ -1,5 +1,6 @@
 """Load existing reports from JSON Lines without routing or delivering them."""
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ from kebivo.models import (
 EXPORT_ONLY = {"id", "project_id", "submitted_via", "processing_status", "updated_at", "deliveries"}
 GROUP_STATUSES = {"open", "in_progress", "resolved", "dismissed"}
 JOIN_METHODS = {"manual_merge", "manual_split", "exact", "semantic"}
+# Every invalid line is counted, but only this many messages are kept in memory.
+INVALID_KEPT = 20
 
 
 class ImportFailed(ValueError):
@@ -48,6 +51,7 @@ class _Report:
     occurred_at: datetime
     key: tuple[str, ...]
     digest: str
+    dated: bool = True
     group_status: str | None = None
     method: str = "exact"
 
@@ -67,6 +71,16 @@ class ImportSummary:
     reopened: int = 0
     skipped_retention: int = 0
     retention_cutoff: datetime | None = None
+    already_imported: int = 0
+    undated: int = 0
+    earliest: datetime | None = None
+    latest: datetime | None = None
+    sha256: str = ""
+    project: str = ""
+    # When this exact file was imported into the project before; nothing is written.
+    previous_import_at: datetime | None = None
+    invalid_count: int = 0
+    # The first INVALID_KEPT invalid lines.
     invalid: list[tuple[int, str]] = field(default_factory=list)
     top: list[tuple[int, str]] = field(default_factory=list)
 
@@ -104,7 +118,8 @@ def _parse(line_number: int, raw: bytes, project: Project, now: datetime) -> _Re
         data.pop(name, None)
     data = {name: value for name, value in data.items() if value is not None}
     occurred = data.pop("occurred_at", created_at)
-    occurred_at = now if occurred is None else _occurred_at(occurred, now)
+    dated = occurred is not None
+    occurred_at = _occurred_at(occurred, now) if dated else now
     data.setdefault("event_type", "knowledge_gap")
     event_type = data["event_type"]
     if event_type == "knowledge_correction":
@@ -130,10 +145,13 @@ def _parse(line_number: int, raw: bytes, project: Project, now: datetime) -> _Re
             occurred_at,
             ("export", event_type, source_group["id"]),
             digest,
+            dated,
             status if status in GROUP_STATUSES else None,
             method if method in JOIN_METHODS else "exact",
         )
-    return _Report(line_number, submission, occurred_at, ("exact", event_type, digest), digest)
+    return _Report(
+        line_number, submission, occurred_at, ("exact", event_type, digest), digest, dated
+    )
 
 
 def find_project(db: Session, reference: str) -> Project:
@@ -156,13 +174,18 @@ def _parse_lines(
 ) -> list[_Group]:
     """Validate every line; no database access, so it runs before the write lock."""
     groups: dict[tuple[str, ...], _Group] = {}
+    # Lines keep their line endings, so this is the SHA-256 of the whole file.
+    file_hash = hashlib.sha256()
     for number, raw in enumerate(lines, start=1):
+        file_hash.update(raw)
         if not raw.strip():
             continue
         try:
             report = _parse(number, raw, project, now)
         except ValueError as exc:
-            summary.invalid.append((number, str(exc)))
+            summary.invalid_count += 1
+            if len(summary.invalid) < INVALID_KEPT:
+                summary.invalid.append((number, str(exc)))
             continue
         if cutoff is not None and report.occurred_at < cutoff:
             summary.skipped_retention += 1
@@ -170,14 +193,47 @@ def _parse_lines(
         groups.setdefault(report.key, _Group(report.key)).reports.append(report)
     for group in groups.values():
         group.reports.sort(key=lambda report: (report.occurred_at, report.line))
+    summary.sha256 = file_hash.hexdigest()
     return list(groups.values())
 
 
+def _previous_import(db: Session, project: Project, sha256: str) -> datetime | None:
+    """When this exact file was last imported into the project, from the audit log."""
+    rows = db.execute(
+        select(AuditEvent.details_json, AuditEvent.created_at)
+        .where(
+            AuditEvent.action == "project.imported",
+            AuditEvent.subject_type == "project",
+            AuditEvent.subject_id == project.id,
+        )
+        .order_by(AuditEvent.created_at.desc())
+    )
+    for details, created_at in rows:
+        try:
+            recorded = json.loads(details).get("sha256")
+        except (ValueError, AttributeError):
+            continue
+        if recorded == sha256:
+            return _aware(created_at)
+    return None
+
+
+def _reopens(existing: FeedbackGroup | None, when: datetime) -> bool:
+    """A report reopens a resolved group only if it was made after the group was resolved."""
+    if existing is None or existing.status != "resolved":
+        return False
+    return when > _aware(existing.resolved_at or existing.status_changed_at)
+
+
 def _attach(db: Session, project: Project, groups: list[_Group], summary: ImportSummary) -> None:
-    """Find the existing group of each exact key, then fill in the summary."""
+    """Drop lines already imported, find each exact key's existing group, fill in the summary.
+
+    Changes ``groups`` in place, so the write sees the same reports the summary counts.
+    """
     exact = {(group.key[1], group.key[2]): group for group in groups if group.key[0] == "exact"}
-    digests = sorted({digest for _, digest in exact})
+    digests = sorted({report.digest for group in groups for report in group.reports})
     newest: dict[tuple[str, str], tuple[Any, str, str]] = {}
+    imported: set[tuple[str, datetime, str | None]] = set()
     for start in range(0, len(digests), 500):
         rows = db.execute(
             select(
@@ -186,6 +242,8 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
                 FeedbackEvent.created_at,
                 FeedbackEvent.id,
                 FeedbackGroupMember.group_id,
+                FeedbackEvent.submitted_via,
+                FeedbackEvent.conversation_id,
             )
             .join(FeedbackGroupMember, FeedbackGroupMember.event_id == FeedbackEvent.id)
             .where(
@@ -193,11 +251,27 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
                 FeedbackEvent.normalized_question_hash.in_(digests[start : start + 500]),
             )
         )
-        # The same choice as exact intake: the group of the newest earlier report.
-        for event_type, digest, created_at, event_id, group_id in rows:
+        for event_type, digest, created_at, event_id, group_id, via, conversation in rows:
+            if via == "import":
+                imported.add((digest, _aware(created_at), conversation))
+            # The same choice as exact intake: the group of the newest earlier report.
             key = (event_type, digest)
             if key in exact and (key not in newest or newest[key][:2] < (created_at, event_id)):
                 newest[key] = (created_at, event_id, group_id)
+    # A dated line with the same question, time and conversation as an imported report is
+    # a line from an earlier import. An undated line can't be matched: it is dated now.
+    for group in groups:
+        kept = [
+            report
+            for report in group.reports
+            if not report.dated
+            or (report.digest, report.occurred_at, report.submission.conversation_id)
+            not in imported
+        ]
+        summary.already_imported += len(group.reports) - len(kept)
+        group.reports = kept
+    groups[:] = [group for group in groups if group.reports]
+    exact = {key: group for key, group in exact.items() if group.reports}
     ids = sorted({group_id for _, _, group_id in newest.values()})
     loaded: dict[str, FeedbackGroup] = {}
     for start in range(0, len(ids), 500):
@@ -208,7 +282,8 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
             )
         )
     for key, (_, _, group_id) in newest.items():
-        exact[key].existing = loaded[group_id]
+        if key in exact:
+            exact[key].existing = loaded[group_id]
     ordered = sorted(groups, key=lambda g: (-len(g.reports), g.reports[0].occurred_at))
     summary.reports = sum(len(group.reports) for group in ordered)
     summary.new_groups = sum(1 for group in ordered if group.existing is None)
@@ -220,6 +295,19 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
         for group in ordered[:10]
         if len(group.reports) > 1
     ]
+    # Several keys can share an existing group; it reopens once if any report is later.
+    summary.reopened = len(
+        {
+            group.existing.id
+            for group in groups
+            if group.existing is not None
+            and any(_reopens(group.existing, report.occurred_at) for report in group.reports)
+        }
+    )
+    dated = [report.occurred_at for group in groups for report in group.reports if report.dated]
+    summary.undated = summary.reports - len(dated)
+    if dated:
+        summary.earliest, summary.latest = min(dated), max(dated)
 
 
 def _tags(db: Session, project: Project, groups: list[_Group]) -> tuple[dict[str, Tag], list[Tag]]:
@@ -321,19 +409,13 @@ def _write(db: Session, project: Project, groups: list[_Group], summary: ImportS
                     }
                 )
             initial = group.existing is None and index == 0
-            reopened = False
             existing = group.existing
-            if existing is not None and existing.status == "resolved":
-                resolved_at = existing.resolved_at or existing.status_changed_at
-                if resolved_at.tzinfo is None:
-                    resolved_at = resolved_at.replace(tzinfo=UTC)
-                # Only a report made after the group was resolved is a repeat.
-                if when > resolved_at:
-                    reopened = True
-                    existing.status = "open"
-                    existing.resolved_at = None
-                    existing.status_changed_at = when
-                    summary.reopened += 1
+            reopened = _reopens(existing, when)
+            if reopened:
+                assert existing is not None
+                existing.status = "open"
+                existing.resolved_at = None
+                existing.status_changed_at = when
             members.append(
                 {
                     "event_id": event_id,
@@ -419,7 +501,10 @@ def _write(db: Session, project: Project, groups: list[_Group], summary: ImportS
                     "new_groups": summary.new_groups,
                     "reopened": summary.reopened,
                     "skipped_retention": summary.skipped_retention,
-                    "invalid_lines": len(summary.invalid),
+                    "invalid_lines": summary.invalid_count,
+                    "already_imported": summary.already_imported,
+                    "undated": summary.undated,
+                    "sha256": summary.sha256,
                 },
                 sort_keys=True,
             ),
@@ -448,6 +533,11 @@ def run_import(
             # Hold the write lock from the group lookup on, so intake cannot split a group.
             db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         project = find_project(db, reference)
+        summary.project = project.slug
+        summary.previous_import_at = _previous_import(db, project, summary.sha256)
+        if summary.previous_import_at is not None:
+            db.rollback()
+            return summary
         _attach(db, project, groups, summary)
         if dry_run or not groups:
             db.rollback()
