@@ -21,7 +21,16 @@ Dry run: nothing was written.
 
 Then run it without `--dry-run`. `--project` takes the project's ID or slug. `-` reads the file from standard input, so the file can stay on the host; use `-i`, not `-it`. In a source install, run `python -m kebivo.cli import --project support-bot misses.jsonl`.
 
-Back up the database first (see [Backup and restore](self-hosting.md#backup-and-restore)). There is no undo command, and importing the same file twice adds every report twice.
+Back up the database first (see [Backup and restore](self-hosting.md#backup-and-restore)). There is no undo command.
+
+## Running it again
+
+You can safely run an import again, for example after a connection dropped and you don't know whether it finished:
+
+- **The same file.** Kebivo keeps the file's SHA-256 in the `project.imported` audit entry. Importing the same file into the same project again writes nothing and prints `This file was already imported into <project> on <date>; nothing written.` A dry run prints the same. Imports made with Kebivo 0.7.0 didn't record the hash, but their dated lines are still skipped, as below.
+- **A file that overlaps an earlier one**, such as a fixed file or a longer log. A line with an `occurred_at` is skipped when the project already has an imported report with the same question, `occurred_at` and `conversation_id`. The summary counts these as already imported. A line without `occurred_at` can't be matched, because it's dated when it's imported, so it's added again. The summary says how many lines had no `occurred_at`.
+
+The summary, in a dry run too, also gives the date range of the dated lines and how many resolved groups the import would reopen.
 
 ## File format
 
@@ -34,7 +43,7 @@ JSON Lines: one JSON object per line, UTF-8. Blank lines are skipped.
 | Field | Required | Notes |
 | --- | --- | --- |
 | `question` | Yes | What the user asked, up to 10,000 characters. |
-| `occurred_at` | No | When it happened, ISO 8601. A time without a zone is read as UTC. Defaults to now. A future time is invalid. |
+| `occurred_at` | No | When it happened, ISO 8601. A time without a zone is read as UTC. Defaults to now. A future time, or one that falls outside years 1–9999 once converted to UTC, is invalid. |
 | `previous_answer` | No | What your bot answered. The inbox shows it as "Bot said: …". |
 | `tags` | No | Up to 20 tags, as in a REST report. |
 | `event_type` | No | `knowledge_gap` (default) or `knowledge_correction`. A correction also needs `correction`; historical corrections can be imported even when live correction intake is disabled. |
@@ -52,14 +61,16 @@ Lines from a Kebivo [export](export.md) are accepted as they are. Their `created
 - **Resolved groups.** A report that happened before its group was resolved just adds to the count. A report that happened after reopens the group, as a new report would, but without an alert. The reopen is dated to that report.
 - **Retention.** Reports older than the feedback retention cutoff (`FEEDBACK_RETENTION_DAYS`, 180 days by default) are skipped and counted. They would be deleted by the next retention run anyway.
 - **Tags.** The project's default tags are added, as for a REST report. The tag `kebivo-test` is dropped: only **Send test event** can mark a report as a test.
-- **Marking.** Imported reports have `submitted_via` `import`, in the admin API, the group page ("Reported via import") and the export. An audit entry `project.imported` records the counts. Imports don't count as your app reporting: the dashboard's **Last real report** and the first-report check ignore them.
+- **Marking.** Imported reports have `submitted_via` `import`, in the admin API, the group page ("Reported via import") and the export. An audit entry `project.imported` records the counts. Imports don't count as your app reporting: the dashboard's **Last real report**, the first-report check, a resolved group's count of reports since the resolve and the GitHub star prompt ignore them.
 
 ## Invalid lines
 
-Invalid lines don't stop the import. They are listed on standard error by line number, for example `line 7: question: Field required`. The first 20 are shown, then a count. Then all the valid lines are written in **one transaction**. If the command is interrupted, nothing is written, so you can run it again. Fix the invalid lines and import only those in a second file.
+Invalid lines don't stop the import. They are listed on standard error by line number, for example `line 7: question: Field required`. The first 20 are shown, then a count. Then all the valid lines are written in **one transaction**. If the command is interrupted, nothing is written, so you can run it again. Fix the invalid lines and import the whole file again: the lines that were imported the first time are skipped if they have an `occurred_at` (see [Running it again](#running-it-again)). Otherwise import only the fixed lines in a second file.
 
 The command exits with status 1 when the project doesn't exist or is archived, the file can't be read, or no line could be imported. Otherwise it exits with 0, including a dry run.
 
 ## Large files
+
+The file must be UTF-8 JSON Lines. The import reads the whole file before it writes, so memory grows with the file: 100,000 lines took about 83 seconds and 336 MB of memory (peak RSS) in one measurement. Split bigger files and import them one after another.
 
 While the import writes, new reports wait. A report that waits more than 5 seconds gets `503 storage_busy` with `Retry-After`, and a client that retries sends it again. Import time depends on the server and its load; a 5,000-line file took about 20 seconds in a built-image QA run on a busy shared host. For larger files, import at a quiet time or split the file.

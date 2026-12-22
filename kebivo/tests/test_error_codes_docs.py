@@ -4,6 +4,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 from kebivo.errors import _code
 from kebivo.tests.test_projects import ORIGIN, make_client, write_headers
 
@@ -129,8 +131,19 @@ def test_status_fallback_codes_are_documented() -> None:
     assert missing == set(), f"add these codes to a docs/rest-api.md error table: {missing}"
 
 
-def test_fallback_responses_return_documented_codes(tmp_path: Path) -> None:
-    client, app = make_client(tmp_path / "errors.db")
+@pytest.mark.parametrize("frontend_built", [False, True])
+def test_fallback_responses_return_documented_codes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frontend_built: bool
+) -> None:
+    index_file = ROOT / "frontend" / "dist" / "index.html"
+    is_file = Path.is_file
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            Path,
+            "is_file",
+            lambda path: frontend_built if path == index_file else is_file(path),
+        )
+        client, app = make_client(tmp_path / "errors.db")
     documented = documented_codes("docs/rest-api.md")
     cases: tuple[tuple[str, str, dict[str, str], int, str], ...] = (
         ("GET", "/api/v1/feedback", {}, 405, "http_405"),

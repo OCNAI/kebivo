@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, inspect, select, text
@@ -23,6 +23,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
+from starlette.routing import Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from kebivo.admin_feedback import install_admin_feedback_routes
@@ -465,6 +466,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         def frontend_fallback(frontend_path: str, request: Request) -> FileResponse | JSONResponse:
             # Unknown API paths must remain API errors, never receive SPA HTML.
             if frontend_path == "api" or frontend_path.startswith("api/"):
+                for route in app.router.routes:
+                    match, _ = route.matches(request.scope)
+                    if match is Match.PARTIAL:
+                        raise HTTPException(405)
                 return error_response(
                     404, "not_found", "Not Found", getattr(request.state, "request_id", None)
                 )

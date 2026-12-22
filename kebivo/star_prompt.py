@@ -3,7 +3,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -22,12 +22,30 @@ def is_test_event() -> ColumnElement[bool]:
     )
 
 
-def real_report_query() -> Select[str]:
-    """One report that is neither sample data nor a "Send test event" event."""
+def real_report() -> ColumnElement[bool]:
+    """A report the project's app sent: not an import and not a "Send test event" event.
+
+    ``digest._REAL`` is the raw-SQL copy of this predicate; keep them in step.
+    """
+    return and_(FeedbackEvent.submitted_via != "import", ~is_test_event())
+
+
+def own_report_query() -> Select[str]:
+    """One report of the administrator's own, imports included, so sample data can step aside."""
     return (
         select(FeedbackEvent.id)
         .join(Project)
         .where(Project.is_sample.is_(False), ~is_test_event())
+        .limit(1)
+    )
+
+
+def real_report_query() -> Select[str]:
+    """One real report from a project that isn't sample data."""
+    return (
+        select(FeedbackEvent.id)
+        .join(Project)
+        .where(Project.is_sample.is_(False), real_report())
         .limit(1)
     )
 
