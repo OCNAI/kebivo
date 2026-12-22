@@ -7,6 +7,12 @@
 - Imported reports no longer count as your app reporting. After an import, a resolved group in a project that has sent no live reports says "No reports at all from this project since. Check the integration." again, and an import on its own no longer brings up the GitHub star prompt. Imported reports still count as your own data, so sample data stays out of the dashboard once you've imported.
 - An import line with an `occurred_at` that is out of range once converted to UTC, such as `0001-01-01T00:00:00+05:00` or `9999-12-31T23:59:59-05:00`, is now listed as `line N: occurred_at out of range` and the valid lines still import. Before, the import stopped with a traceback.
 
+### Changed
+
+- Running `kebivo import` again no longer adds reports twice. Importing the same file into the same project writes nothing and says when it was imported; Kebivo keeps the file's SHA-256 in the `project.imported` audit entry. In a file that overlaps an earlier import, lines with the same question, `occurred_at` and `conversation_id` as an imported report are skipped and counted as already imported. Lines without `occurred_at` can't be matched and are imported again. A run that only finds already-imported lines exits with 0. Imports made with 0.7.0 have no recorded hash, but their dated lines are still matched. See [Running it again](docs/import.md#running-it-again).
+- The import summary, in `--dry-run` too, now says how many resolved groups would be reopened, how many lines had no `occurred_at` and were dated now, and the date range of the other lines.
+- An import with many invalid lines keeps only the first 20 messages in memory and still counts every invalid line.
+
 ## 0.7.0 — 2026-12-21
 
 Load the misses already in your logs: import JSONL or Kebivo exports without sending notifications, see when a reopened question gets the same answer, and catch a project whose weekly reporting went quiet.

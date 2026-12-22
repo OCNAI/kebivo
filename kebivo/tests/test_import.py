@@ -1,8 +1,9 @@
 """Importing existing reports keeps their dates and never notifies anyone."""
 
+import hashlib
 import json
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -239,9 +240,10 @@ def test_import_never_reopens_a_group_resolved_after_the_report(tmp_path: Path) 
         group.resolved_at = group.status_changed_at = NOW - timedelta(days=10)
         db.commit()
 
-    summary = _import(
-        app, project["id"], _lines({"question": "Reset 2FA?", "occurred_at": earlier})
-    )
+    # The same line again would be skipped as already imported; this is a later report.
+    later = (NOW - timedelta(days=2)).isoformat()
+
+    summary = _import(app, project["id"], _lines({"question": "Reset 2FA?", "occurred_at": later}))
 
     assert summary.reopened == 1
     with app.state.session_factory() as db:
@@ -255,7 +257,7 @@ def test_import_never_reopens_a_group_resolved_after_the_report(tmp_path: Path) 
             )
         ).one()
         # Dated to the report, so this week's digest does not count it as reopened.
-        assert _aware(reopen.created_at) == datetime.fromisoformat(earlier)
+        assert _aware(reopen.created_at) == datetime.fromisoformat(later)
         assert db.scalar(select(func.count()).select_from(Delivery)) == 0
         assert db.scalar(select(func.count()).select_from(RoutingMatch)) == 0
         assert check_integrity(db) == []
@@ -430,3 +432,167 @@ def test_migration_allows_import_and_keeps_search_triggers(tmp_path: Path) -> No
     with app.state.session_factory() as db, pytest.raises(IntegrityError):
         db.execute(text("UPDATE feedback_events SET submitted_via='import'"))
     app.state.engine.dispose()
+
+
+def _cli(monkeypatch: pytest.MonkeyPatch, path: Path, *flags: str) -> None:
+    monkeypatch.setattr(
+        "sys.argv", ["kebivo-admin", "import", "--project", "alpha", *flags, str(path)]
+    )
+    main()
+
+
+def test_importing_the_same_file_again_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client, app, _, _ = setup(tmp_path)
+    url = str(app.state.engine.url)
+    app.state.engine.dispose()
+    monkeypatch.setenv("DATABASE_URL", url)
+    path = tmp_path / "misses.jsonl"
+    # Undated lines can't be matched one by one, so only the file hash stops a re-run.
+    path.write_text('{"question": "Hours?"}\n{"question": "Refund?"}\n')
+    _cli(monkeypatch, path)
+    assert "Imported 2 reports" in capsys.readouterr().out
+    before = _table_counts(app)
+    today = f"{datetime.now(UTC):%Y-%m-%d}"
+    message = f"This file was already imported into alpha on {today}; nothing written.\n"
+
+    for flags in [("--dry-run",), ()]:
+        _cli(monkeypatch, path, *flags)
+        assert capsys.readouterr().out == message
+        assert _table_counts(app) == before
+
+    with app.state.session_factory() as db:
+        details = json.loads(
+            db.scalars(
+                select(AuditEvent.details_json).where(AuditEvent.action == "project.imported")
+            ).one()
+        )
+    assert details["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    # Another project has its own imports.
+    create_project(client, "beta")
+    assert _import(app, "beta", path.read_bytes().splitlines(keepends=True)).reports == 2
+
+
+def test_overlapping_file_imports_only_new_dated_lines(tmp_path: Path) -> None:
+    _, app, project, _ = setup(tmp_path)
+    day = (NOW - timedelta(days=5)).replace(microsecond=0)
+    first = _lines(
+        {"question": "Hours?", "occurred_at": day.isoformat(), "conversation_id": "c-1"},
+        {"question": "Hours?", "occurred_at": (day + timedelta(hours=1)).isoformat()},
+        {"question": "Refund?", "occurred_at": day.isoformat(), "conversation_id": "c-2"},
+    )
+    assert _import(app, project["id"], first).reports == 3
+    second = [
+        *first,
+        # Same question and time, but another conversation: a different report.
+        *_lines({"question": "hours", "occurred_at": day.isoformat(), "conversation_id": "c-3"}),
+        *_lines({"question": "Shipping?", "occurred_at": (day + timedelta(days=1)).isoformat()}),
+        *_lines({"question": "Hours?"}),
+    ]
+
+    preview = _import(app, project["id"], second, dry_run=True)
+    summary = _import(app, project["id"], second)
+
+    for result in (preview, summary):
+        assert (result.reports, result.already_imported, result.undated) == (3, 3, 1)
+        assert (result.earliest, result.latest) == (day, day + timedelta(days=1))
+    assert _groups(app, project["id"]) == Counter(
+        {("Hours?", 4): 1, ("Refund?", 1): 1, ("Shipping?", 1): 1}
+    )
+    # Nothing new: a successful no-op, not a failure.
+    again = _import(
+        app, project["id"], [*second[:-1], b'{"question": "Refund?", "occurred_at": "x"}']
+    )
+    assert (again.reports, again.already_imported, again.invalid_count) == (0, 5, 1)
+    with app.state.session_factory() as db:
+        assert check_integrity(db) == []
+
+
+def test_longer_file_keeps_extra_copies_of_an_imported_line(tmp_path: Path) -> None:
+    # Two people can ask the same thing at the same second with no conversation id.
+    _, app, project, _ = setup(tmp_path)
+    line = {"question": "Hours?", "occurred_at": (NOW - timedelta(days=5)).isoformat()}
+    assert _import(app, project["id"], _lines(line, line)).reports == 2
+
+    longer = _lines(line, line, line)
+    preview = _import(app, project["id"], longer, dry_run=True)
+    summary = _import(app, project["id"], longer)
+
+    for result in (preview, summary):
+        assert (result.reports, result.already_imported) == (1, 2)
+    assert _groups(app, project["id"]) == Counter({("Hours?", 3): 1})
+
+
+def test_dry_run_predicts_reopens(tmp_path: Path) -> None:
+    client, app, project, token = setup(tmp_path)
+    groups = []
+    for question in ["Reset 2FA?", "Export?", "Untouched?"]:
+        event_id = post(client, token, {"event_type": "knowledge_gap", "question": question})
+        groups.append(
+            client.get(f"/api/v1/admin/feedback/{event_id.json()['event_id']}").json()["group"][
+                "id"
+            ]
+        )
+        _resolve(client, groups[-1])
+    with app.state.session_factory() as db:
+        for group_id in groups:
+            group = db.get(FeedbackGroup, group_id)
+            assert group is not None
+            group.resolved_at = group.status_changed_at = NOW - timedelta(days=10)
+        db.commit()
+    lines = _lines(
+        {"question": "Reset 2FA?", "occurred_at": (NOW - timedelta(days=12)).isoformat()},
+        {"question": "Reset 2FA?", "occurred_at": (NOW - timedelta(days=3)).isoformat()},
+        {"question": "Reset 2FA?", "occurred_at": (NOW - timedelta(days=2)).isoformat()},
+        {"question": "Export?"},
+        {"question": "Untouched?", "occurred_at": (NOW - timedelta(days=11)).isoformat()},
+    )
+
+    preview = _import(app, project["id"], lines, dry_run=True)
+    summary = _import(app, project["id"], lines)
+
+    assert preview.reopened == summary.reopened == 2
+    with app.state.session_factory() as db:
+        statuses = [db.get(FeedbackGroup, group_id).status for group_id in groups]
+    assert statuses == ["open", "open", "resolved"]
+
+
+def test_cli_prints_undated_lines_date_range_and_invalid_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, app, _, _ = setup(tmp_path)
+    url = str(app.state.engine.url)
+    app.state.engine.dispose()
+    monkeypatch.setenv("DATABASE_URL", url)
+    path = tmp_path / "misses.jsonl"
+    first = (NOW - timedelta(days=40)).replace(hour=10)
+    # Late evening west of UTC is already the next day in UTC.
+    last = (NOW - timedelta(days=10)).replace(
+        hour=23, minute=30, tzinfo=timezone(-timedelta(hours=2))
+    )
+    rows = [
+        {"question": "Hours?", "occurred_at": first.isoformat()},
+        {"question": "Hours?", "occurred_at": last.isoformat()},
+        {"question": "Refund?"},
+        {"question": "Refund?"},
+    ]
+    path.write_text("\n".join([json.dumps(row) for row in rows] + ["{bad"] * 25) + "\n")
+
+    _cli(monkeypatch, path, "--dry-run")
+
+    out, err = capsys.readouterr()
+    assert len([row for row in err.splitlines() if row.startswith("line ")]) == 20
+    assert "... and 5 more invalid lines" in err
+    assert "2 lines had no occurred_at and would be dated now." in out
+    span = f"{first:%Y-%m-%d} to {last.astimezone(UTC):%Y-%m-%d}"
+    assert last.astimezone(UTC).date() > last.date()
+    assert f"Dated reports range from {span}." in out
+    assert "Skipped 25 invalid lines" in out
+    with app.state.session_factory() as db:
+        summary = run_import(db, "alpha", path.open("rb"), None, dry_run=True)
+    assert (summary.invalid_count, len(summary.invalid), summary.undated) == (25, 20, 2)
+
+    _cli(monkeypatch, path)
+
+    assert "2 lines had no occurred_at and were dated now." in capsys.readouterr().out

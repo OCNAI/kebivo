@@ -49,7 +49,6 @@ def _password_pair(from_stdin: bool, *, confirm_stdin: bool) -> str:
 
 
 PASSWORD_STDIN_HELP = "read one password line"
-INVALID_SHOWN = 20
 
 
 def _import(engine: Engine, configured: Settings, project: str, path: str, dry_run: bool) -> None:
@@ -68,10 +67,17 @@ def _import(engine: Engine, configured: Settings, project: str, path: str, dry_r
     finally:
         if stream is not sys.stdin.buffer:
             stream.close()
-    for line, message in summary.invalid[:INVALID_SHOWN]:
+    if summary.previous_import_at is not None:
+        print(
+            f"This file was already imported into {summary.project} on "
+            f"{summary.previous_import_at:%Y-%m-%d}; nothing written."
+        )
+        return
+    for line, message in summary.invalid:
         print(f"line {line}: {message}", file=sys.stderr)
-    if len(summary.invalid) > INVALID_SHOWN:
-        print(f"... and {len(summary.invalid) - INVALID_SHOWN} more invalid lines", file=sys.stderr)
+    if summary.invalid_count > len(summary.invalid):
+        more = summary.invalid_count - len(summary.invalid)
+        print(f"... and {more} more invalid lines", file=sys.stderr)
     existing = summary.groups - summary.new_groups
     verb = "Would import" if dry_run else "Imported"
     print(
@@ -79,15 +85,25 @@ def _import(engine: Engine, configured: Settings, project: str, path: str, dry_r
         f"({summary.new_groups} new, {existing} existing)."
     )
     if summary.reopened:
-        print(f"{summary.reopened} resolved groups came back and were reopened.")
+        if dry_run:
+            print(f"{summary.reopened} resolved groups would be reopened.")
+        else:
+            print(f"{summary.reopened} resolved groups came back and were reopened.")
+    if summary.already_imported:
+        print(f"Skipped {summary.already_imported} reports already imported into this project.")
+    if summary.undated:
+        dated = "would be dated now" if dry_run else "were dated now"
+        print(f"{summary.undated} lines had no occurred_at and {dated}.")
+    if summary.earliest and summary.latest:
+        print(f"Dated reports range from {summary.earliest:%Y-%m-%d} to {summary.latest:%Y-%m-%d}.")
     if summary.skipped_retention:
         assert summary.retention_cutoff is not None
         print(
             f"Skipped {summary.skipped_retention} reports older than the retention cutoff "
             f"({summary.retention_cutoff:%Y-%m-%d})."
         )
-    if summary.invalid:
-        print(f"Skipped {len(summary.invalid)} invalid lines (listed above).")
+    if summary.invalid_count:
+        print(f"Skipped {summary.invalid_count} invalid lines (listed above).")
     if summary.top:
         print("Top repeated questions:")
         for count, question in summary.top:
@@ -97,7 +113,7 @@ def _import(engine: Engine, configured: Settings, project: str, path: str, dry_r
         print("No question repeats in this file.")
     if dry_run:
         print("Dry run: nothing was written.")
-    elif not summary.reports:
+    elif not summary.reports and not summary.already_imported:
         raise SystemExit(1)
 
 

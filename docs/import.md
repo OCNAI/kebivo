@@ -21,7 +21,16 @@ Dry run: nothing was written.
 
 Then run it without `--dry-run`. `--project` takes the project's ID or slug. `-` reads the file from standard input, so the file can stay on the host; use `-i`, not `-it`. In a source install, run `python -m kebivo.cli import --project support-bot misses.jsonl`.
 
-Back up the database first (see [Backup and restore](self-hosting.md#backup-and-restore)). There is no undo command, and importing the same file twice adds every report twice.
+Back up the database first (see [Backup and restore](self-hosting.md#backup-and-restore)). There is no undo command.
+
+## Running it again
+
+You can safely run an import again, for example after a connection dropped and you don't know whether it finished:
+
+- **The same file.** Kebivo keeps the file's SHA-256 in the `project.imported` audit entry. Importing the same file into the same project again writes nothing and prints `This file was already imported into <project> on <date>; nothing written.` A dry run prints the same. Imports made with Kebivo 0.7.0 didn't record the hash, but their dated lines are still skipped, as below.
+- **A file that overlaps an earlier one**, such as a fixed file or a longer log. A line with an `occurred_at` is skipped when the project already has an imported report with the same question, `occurred_at` and `conversation_id`. The summary counts these as already imported. A line without `occurred_at` can't be matched, because it's dated when it's imported, so it's added again. The summary says how many lines had no `occurred_at`.
+
+The summary, in a dry run too, also gives the date range of the dated lines and how many resolved groups the import would reopen.
 
 ## File format
 
@@ -56,10 +65,12 @@ Lines from a Kebivo [export](export.md) are accepted as they are. Their `created
 
 ## Invalid lines
 
-Invalid lines don't stop the import. They are listed on standard error by line number, for example `line 7: question: Field required`. The first 20 are shown, then a count. Then all the valid lines are written in **one transaction**. If the command is interrupted, nothing is written, so you can run it again. Fix the invalid lines and import only those in a second file.
+Invalid lines don't stop the import. They are listed on standard error by line number, for example `line 7: question: Field required`. The first 20 are shown, then a count. Then all the valid lines are written in **one transaction**. If the command is interrupted, nothing is written, so you can run it again. Fix the invalid lines and import the whole file again: the lines that were imported the first time are skipped if they have an `occurred_at` (see [Running it again](#running-it-again)). Otherwise import only the fixed lines in a second file.
 
 The command exits with status 1 when the project doesn't exist or is archived, the file can't be read, or no line could be imported. Otherwise it exits with 0, including a dry run.
 
 ## Large files
+
+The file must be UTF-8 JSON Lines. The import reads the whole file before it writes, so memory grows with the file: 100,000 lines took about 83 seconds and 336 MB of memory (peak RSS) in one measurement. Split bigger files and import them one after another.
 
 While the import writes, new reports wait. A report that waits more than 5 seconds gets `503 storage_busy` with `Retry-After`, and a client that retries sends it again. Import time depends on the server and its load; a 5,000-line file took about 20 seconds in a built-image QA run on a busy shared host. For larger files, import at a quiet time or split the file.
