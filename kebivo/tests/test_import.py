@@ -474,6 +474,21 @@ def test_overlapping_file_imports_only_new_dated_lines(tmp_path: Path) -> None:
         assert check_integrity(db) == []
 
 
+def test_longer_file_keeps_extra_copies_of_an_imported_line(tmp_path: Path) -> None:
+    # Two people can ask the same thing at the same second with no conversation id.
+    _, app, project, _ = setup(tmp_path)
+    line = {"question": "Hours?", "occurred_at": (NOW - timedelta(days=5)).isoformat()}
+    assert _import(app, project["id"], _lines(line, line)).reports == 2
+
+    longer = _lines(line, line, line)
+    preview = _import(app, project["id"], longer, dry_run=True)
+    summary = _import(app, project["id"], longer)
+
+    for result in (preview, summary):
+        assert (result.reports, result.already_imported) == (1, 2)
+    assert _groups(app, project["id"]) == Counter({("Hours?", 3): 1})
+
+
 def test_dry_run_predicts_reopens(tmp_path: Path) -> None:
     client, app, project, token = setup(tmp_path)
     groups = []

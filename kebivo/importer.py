@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -233,7 +234,7 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
     exact = {(group.key[1], group.key[2]): group for group in groups if group.key[0] == "exact"}
     digests = sorted({report.digest for group in groups for report in group.reports})
     newest: dict[tuple[str, str], tuple[Any, str, str]] = {}
-    imported: set[tuple[str, datetime, str | None]] = set()
+    imported: Counter[tuple[str, datetime, str | None]] = Counter()
     for start in range(0, len(digests), 500):
         rows = db.execute(
             select(
@@ -253,21 +254,22 @@ def _attach(db: Session, project: Project, groups: list[_Group], summary: Import
         )
         for event_type, digest, created_at, event_id, group_id, via, conversation in rows:
             if via == "import":
-                imported.add((digest, _aware(created_at), conversation))
+                imported[(digest, _aware(created_at), conversation)] += 1
             # The same choice as exact intake: the group of the newest earlier report.
             key = (event_type, digest)
             if key in exact and (key not in newest or newest[key][:2] < (created_at, event_id)):
                 newest[key] = (created_at, event_id, group_id)
     # A dated line with the same question, time and conversation as an imported report is
     # a line from an earlier import. An undated line can't be matched: it is dated now.
+    # Each imported report matches one line, so a longer file keeps its extra copies.
     for group in groups:
-        kept = [
-            report
-            for report in group.reports
-            if not report.dated
-            or (report.digest, report.occurred_at, report.submission.conversation_id)
-            not in imported
-        ]
+        kept = []
+        for report in group.reports:
+            seen = (report.digest, report.occurred_at, report.submission.conversation_id)
+            if report.dated and imported[seen] > 0:
+                imported[seen] -= 1
+            else:
+                kept.append(report)
         summary.already_imported += len(group.reports) - len(kept)
         group.reports = kept
     groups[:] = [group for group in groups if group.reports]
