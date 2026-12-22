@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 — 2026-12-22
+
+Imports you can trust: running one again doesn't add reports twice, and imported lines no longer count as your app reporting.
 
 ### Fixed
 
+- In the image (or any install with the built web app), a request with the wrong method to an existing API path returns `405 http_405` instead of `404 not_found`, as [the REST API docs](docs/rest-api.md) describe. Unknown API paths still return a JSON `404 not_found`.
 - Imported reports no longer count as your app reporting. After an import, a resolved group in a project that has sent no live reports says "No reports at all from this project since. Check the integration." again, and an import on its own no longer brings up the GitHub star prompt. Imported reports still count as your own data, so sample data stays out of the dashboard once you've imported.
 - An import line with an `occurred_at` that is out of range once converted to UTC, such as `0001-01-01T00:00:00+05:00` or `9999-12-31T23:59:59-05:00`, is now listed as `line N: occurred_at out of range` and the valid lines still import. Before, the import stopped with a traceback.
 
@@ -12,6 +15,15 @@
 - Running `kebivo import` again no longer adds reports twice. Importing the same file into the same project writes nothing and says when it was imported; Kebivo keeps the file's SHA-256 in the `project.imported` audit entry. In a file that overlaps an earlier import, lines with the same question, `occurred_at` and `conversation_id` as an imported report are skipped and counted as already imported. Lines without `occurred_at` can't be matched and are imported again. A run that only finds already-imported lines exits with 0. Imports made with 0.7.0 have no recorded hash, but their dated lines are still matched. See [Running it again](docs/import.md#running-it-again).
 - The import summary, in `--dry-run` too, now says how many resolved groups would be reopened, how many lines had no `occurred_at` and were dated now, and the date range of the other lines.
 - An import with many invalid lines keeps only the first 20 messages in memory and still counts every invalid line.
+
+### Upgrade
+
+There is no migration. Back up first (see [Backup and restore](docs/self-hosting.md#backup-and-restore)). Stop the old container, pull `ghcr.io/ocnai/kebivo:0.7.1` (or update source and rebuild), start it on the same volume with the same options, and check `/health/ready`. From 0.7.0, startup has nothing to migrate and makes no pre-upgrade copy. From 0.6.2 or older, migration `0020` runs as described in the 0.7.0 upgrade notes below, including its free-space need.
+
+To roll back to 0.7.0, start the 0.7.0 image on the same volume. 0.7.0 does not check for earlier imports, so running an import again there adds its reports twice.
+
+- **Import scripts:** `kebivo import` of a file already imported into that project now writes nothing and exits with 0, and lines that match an earlier import are skipped. A script that ran the same import again to load more reports gets fewer.
+- **Wrong-method API requests:** in the image, a request with the wrong method to an existing API path, such as `GET /api/v1/feedback`, now returns `405` with code `http_405` instead of `404` with `not_found`.
 
 ## 0.7.0 — 2026-12-21
 

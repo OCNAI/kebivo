@@ -225,7 +225,7 @@ docker stop kebivo
 docker rm kebivo
 # Add your own -e / --env-file options, and change -p if yours differs.
 docker run --name kebivo -p 127.0.0.1:8000:8000 -v kebivo-data:/data \
-  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.7.0
+  --env-file ./kebivo.env ghcr.io/ocnai/kebivo:0.7.1
 ```
 
 You can also move your `-e` settings into `kebivo.env`: the new container reads that file.
@@ -288,14 +288,14 @@ docker cp kebivo:/data/kebivo-secrets.env ./kebivo.env && chmod 600 ./kebivo.env
 docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' kebivo
 ```
 
-After the backup succeeds, replace `0.7.0` below with the release tag you are upgrading to (shown here for a 0.6.2 install), then pull and start that image with the same named volume and your options:
+After the backup succeeds, replace `0.7.1` below with the release tag you are upgrading to (shown here for a 0.7.0 install), then pull and start that image with the same named volume and your options:
 
 ```sh
-docker pull ghcr.io/ocnai/kebivo:0.7.0
+docker pull ghcr.io/ocnai/kebivo:0.7.1
 docker stop kebivo && docker rm kebivo
 # Add your own -e / --env-file options, and change -p if yours differs.
 docker run -d --name kebivo -p 127.0.0.1:8000:8000 \
-  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.7.0
+  -v kebivo-data:/data ghcr.io/ocnai/kebivo:0.7.1
 curl --retry 30 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/ready
 docker exec kebivo python -m kebivo.cli version
 ```
