@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Imported reports no longer count as your app reporting. After an import, a resolved group in a project that has sent no live reports says "No reports at all from this project since. Check the integration." again, and an import on its own no longer brings up the GitHub star prompt. Imported reports still count as your own data, so sample data stays out of the dashboard once you've imported.
+- An import line with an `occurred_at` that is out of range once converted to UTC, such as `0001-01-01T00:00:00+05:00` or `9999-12-31T23:59:59-05:00`, is now listed as `line N: occurred_at out of range` and the valid lines still import. Before, the import stopped with a traceback.
+
 ## 0.7.0 — 2026-12-21
 
 Load the misses already in your logs: import JSONL or Kebivo exports without sending notifications, see when a reopened question gets the same answer, and catch a project whose weekly reporting went quiet.

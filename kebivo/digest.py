@@ -50,6 +50,7 @@ def period_start(slot: datetime, span: timedelta = PERIOD) -> datetime:
 
 # Events sent with "Send test event" carry this tag, and imports are old history rather
 # than the app reporting; neither counts as a report.
+# Raw-SQL copy of star_prompt.real_report(); keep them in step.
 _REAL = """e.submitted_via<>'import' AND NOT EXISTS (SELECT 1 FROM feedback_event_tags et
     JOIN tags t ON t.id=et.tag_id WHERE et.event_id=e.id AND t.slug=:test_tag)"""
 

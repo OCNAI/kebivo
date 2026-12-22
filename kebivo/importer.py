@@ -78,7 +78,10 @@ def _occurred_at(value: object, now: datetime) -> datetime:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         raise ValueError("occurred_at must be an ISO 8601 date and time") from None
-    parsed = parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    try:
+        parsed = parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise ValueError("occurred_at out of range") from None
     if parsed > now:
         raise ValueError("occurred_at is in the future")
     return parsed
