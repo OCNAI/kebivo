@@ -45,7 +45,7 @@ from kebivo.models import (
     Project,
     Tag,
 )
-from kebivo.star_prompt import is_test_event, real_report_query
+from kebivo.star_prompt import is_test_event, own_report_query, real_report
 
 STATUS_QUERY = Query(default=[])
 TAG_QUERY = Query(default=[])
@@ -383,7 +383,7 @@ def _reports_since_resolved(
             bucket = select(literal(index), func.count()).where(
                 FeedbackEvent.project_id == project_id,
                 FeedbackEvent.created_at >= since,
-                ~is_test_event(),
+                real_report(),
             )
             if index + 1 < len(times):
                 bucket = bucket.where(FeedbackEvent.created_at < times[index + 1])
@@ -738,8 +738,8 @@ def install_admin_group_routes(app: Any) -> None:
         ):
             return _bad(request)
         db: Session = request.state.db
-        # "auto" leaves sample projects out once a real report exists; the inbox keeps them.
-        sample_excluded = sample == "auto" and db.scalar(real_report_query()) is not None
+        # "auto" hides sample projects once the admin has their own reports; the inbox keeps them.
+        sample_excluded = sample == "auto" and db.scalar(own_report_query()) is not None
         real_projects = select(Project.id).where(Project.is_sample.is_(False))
         counts = {value: 0 for value in STATUSES}
         totals = select(

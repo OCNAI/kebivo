@@ -33,7 +33,7 @@ from kebivo.models import (
     Tag,
     now_utc,
 )
-from kebivo.star_prompt import is_test_event
+from kebivo.star_prompt import real_report
 from kebivo.tokens import GAP_SCOPE, ProjectTokenPrincipal
 
 SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$")
@@ -272,8 +272,7 @@ def _last_real_report_at(project: Project, db: Session) -> str | None:
         select(FeedbackEvent.created_at)
         .where(
             FeedbackEvent.project_id == project.id,
-            FeedbackEvent.submitted_via != "import",
-            ~is_test_event(),
+            real_report(),
         )
         .order_by(FeedbackEvent.created_at.desc(), FeedbackEvent.id.desc())
         .limit(1)
@@ -426,8 +425,7 @@ def install_project_routes(app: Any) -> None:
         # An import is not the app reporting, so it doesn't complete the first-report step.
         real_events = select(FeedbackEvent.id).where(
             FeedbackEvent.project_id == project.id,
-            FeedbackEvent.submitted_via != "import",
-            ~is_test_event(),
+            real_report(),
         )
         count = db.scalar(select(func.count()).select_from(real_events.subquery())) or 0
         latest = db.execute(
